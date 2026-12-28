@@ -2,6 +2,8 @@
 
 **See what your AI model will get from a camera, before you buy or mount anything.**
 
+[Try it in your browser](https://apollume-labs.github.io/pixelreach/)
+
 ![The planner showing a loading yard. White ground is seen well, orange ground often is not.](docs/planner.png)
 
 A 4K camera records a person 15 m away at about 145 pixels. Most detectors then shrink the frame
