@@ -110,6 +110,8 @@ export class SiteModel {
     probe.position.copy(toScene(project.probe.x, project.probe.y, 0));
     if (turned) probe.rotation.y = Math.PI / 2;
     add(probe, { kind: 'probe' });
+    // Drawing would do this too, but an item can be pressed before the next drawing.
+    this.#items.updateMatrixWorld(true);
   }
 
   /** Coverage of another site size is ignored, because it belongs to an older plan. */
