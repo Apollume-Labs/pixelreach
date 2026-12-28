@@ -2,7 +2,7 @@
 
 **See what your AI model will get from a camera, before you buy or mount anything.**
 
-[Try it in your browser](https://apollume-labs.github.io/pixelreach/)
+[Try it in your browser](https://pixelreach.apollume.com/)
 
 ![The planner showing a loading yard. White ground is seen well, orange ground often is not.](docs/planner.png)
 
