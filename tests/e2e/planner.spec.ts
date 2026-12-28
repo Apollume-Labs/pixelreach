@@ -331,6 +331,26 @@ test.describe('with a mouse', () => {
     await expect(height).toHaveValue('5');
   });
 
+  test('an item can be picked before its change has been drawn', async ({ page }) => {
+    await planMenu(page, 'Car park');
+    await page.getByRole('button', { name: 'From above' }).click();
+    await tab(page, 'Site');
+    const area = (await page.locator('.site-view canvas').boundingBox())!;
+    const scale = Math.min((area.width * 0.9) / 70, (area.height * 0.9) / 44);
+    // Stop drawing. A slow computer can also be late to draw a change.
+    await page.evaluate(() => {
+      window.requestAnimationFrame = () => 1;
+    });
+    await page.getByLabel('Name', { exact: true }).fill('Gate');
+    await page.getByRole('spinbutton', { name: 'Height' }).fill('5');
+    // The pay kiosk at 9 by 34 m.
+    await page.mouse.click(
+      area.x + area.width / 2 + (9 - 35) * scale,
+      area.y + area.height / 2 - (34 - 22) * scale,
+    );
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Pay kiosk');
+  });
+
   test('a copied link holds the plan', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await planMenu(page, 'Car park');
