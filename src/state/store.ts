@@ -1,10 +1,11 @@
 import { create } from 'zustand';
-import { fromLinkHash } from '../core/link';
+import { fromLinkHash, isLink } from '../core/link';
 import { MAX_BLOCKS, MAX_CAMERAS, MAX_ZONES, parseProjectText, ProjectError } from '../core/schema';
 import { applyChange, type Change } from '../core/suggest';
 import type { Block, Camera, Point, Project, Zone } from '../core/types';
 import { clamp } from '../core/vec';
 import { SCENES } from '../scenes';
+import { PLANNER_HASH } from './screen';
 
 const STORAGE_KEY = 'pixelreach.project';
 const HISTORY_LENGTH = 100;
@@ -18,13 +19,30 @@ export interface Notice {
   link?: string;
 }
 
+/** A suggestion that is shown but not kept yet. */
+export interface Trial {
+  change: Change;
+  /** The plan without the change. */
+  before: Project;
+  /** The selected camera when the trial began. The suggestions were worked out for it. */
+  cameraId: string | null;
+}
+
+/** The parts of the side panel. */
+export type Tab = 'help' | 'site' | 'model';
+
 interface State {
+  /** The plan on the screen, with the change that is being tried. */
   project: Project;
+  trial: Trial | null;
   past: Project[];
   future: Project[];
   selection: Selection;
   fromAbove: boolean;
+  tab: Tab;
   notice: Notice | null;
+  /** True once there is a plan of the person's own, from now or from the last visit. */
+  started: boolean;
   /** Counts loaded projects, so the 3D view knows when to frame the site again. */
   loads: number;
 
@@ -34,7 +52,10 @@ interface State {
   undo: () => void;
   redo: () => void;
   load: (project: Project) => void;
-  apply: (change: Change) => void;
+  /** Shows a suggestion without keeping it. Another one takes its place. */
+  tryOut: (change: Change) => void;
+  keep: () => void;
+  goBack: () => void;
   select: (selection: Selection) => void;
   updateItem: (
     kind: ItemKind,
@@ -46,11 +67,15 @@ interface State {
   add: (kind: ItemKind) => void;
   remove: (kind: ItemKind, id: string) => void;
   setFromAbove: (fromAbove: boolean) => void;
+  setTab: (tab: Tab) => void;
   notify: (notice: Notice | null) => void;
 }
 
 const LISTS = { camera: 'cameras', block: 'blocks', zone: 'zones' } as const;
 const MAXIMUM = { camera: MAX_CAMERAS, block: MAX_BLOCKS, zone: MAX_ZONES } as const;
+
+const cameraOf = (selection: Selection): string | null =>
+  selection?.kind === 'camera' ? selection.id : null;
 
 const firstCamera = (project: Project): Selection =>
   project.cameras[0] ? { kind: 'camera', id: project.cameras[0].id } : null;
@@ -67,6 +92,8 @@ interface Start {
   notice: Notice | null;
   /** The plan from the last visit, when a link takes its place. */
   replaced: Project | null;
+  /** False on the first visit, when the plan is only the example. */
+  started: boolean;
 }
 
 /** The project to start with: from the link, then from the last visit, then an example. */
@@ -83,9 +110,11 @@ export function readStart(hash: string, stored: string | null): Start {
   const linked = attempt(() => fromLinkHash(hash));
   const read = stored === null ? null : attempt(() => parseProjectText(stored));
   const saved = read && 'format' in read ? read : null;
-  if (linked && 'format' in linked) return { project: linked, notice: null, replaced: saved };
+  if (linked && 'format' in linked) {
+    return { project: linked, notice: null, replaced: saved, started: true };
+  }
   const notice = linked && 'tone' in linked ? linked : null;
-  return { project: saved ?? example, notice, replaced: null };
+  return { project: saved ?? example, notice, replaced: null, started: saved !== null };
 }
 
 function readStorage(): string | null {
@@ -109,33 +138,41 @@ let mergeKey: string | undefined;
 
 export const usePlanner = create<State>()((set, get) => ({
   project: start.project,
+  trial: null,
   // Undo brings back the plan that a link has replaced.
   past: start.replaced ? [start.replaced] : [],
   future: [],
   selection: firstCamera(start.project),
   fromAbove: false,
+  tab: 'help',
   notice: start.notice,
+  started: start.started,
   loads: 0,
 
   edit(change, key) {
-    const { project, past } = get();
+    const { project, past, trial } = get();
     const next = change(project);
     if (JSON.stringify(next) === JSON.stringify(project)) return;
     const merge = key !== undefined && key === mergeKey;
     mergeKey = key;
+    // Editing what is being tried keeps it, as a step of its own.
+    const steps = trial ? [...past, trial.before] : past;
     set({
       project: next,
-      past: merge ? past : [...past, project].slice(-HISTORY_LENGTH),
+      trial: null,
+      past: merge ? steps : [...steps, project].slice(-HISTORY_LENGTH),
       future: [],
       selection: stillThere(next, get().selection),
       notice: null,
+      started: true,
     });
   },
   endMerge() {
     mergeKey = undefined;
   },
   undo() {
-    const { past, project, future, selection } = get();
+    const { past, project, future, selection, trial, goBack } = get();
+    if (trial) return goBack();
     const previous = past.at(-1);
     if (!previous) return;
     mergeKey = undefined;
@@ -147,9 +184,9 @@ export const usePlanner = create<State>()((set, get) => ({
     });
   },
   redo() {
-    const { past, project, future, selection } = get();
+    const { past, project, future, selection, trial } = get();
     const next = future[0];
-    if (!next) return;
+    if (!next || trial) return;
     mergeKey = undefined;
     set({
       project: next,
@@ -159,12 +196,44 @@ export const usePlanner = create<State>()((set, get) => ({
     });
   },
   load(project) {
+    get().goBack();
     get().edit(() => project);
-    set({ selection: firstCamera(project), loads: get().loads + 1, notice: null });
+    set({
+      selection: firstCamera(project),
+      loads: get().loads + 1,
+      tab: 'help',
+      notice: null,
+      started: true,
+    });
   },
-  apply(change) {
-    get().edit((project) => applyChange(project, change));
-    if (change.kind === 'camera') set({ selection: { kind: 'camera', id: change.camera.id } });
+  tryOut(change) {
+    const { project, trial, selection } = get();
+    const before = trial?.before ?? project;
+    mergeKey = undefined;
+    set({
+      project: applyChange(before, change),
+      trial: { change, before, cameraId: trial ? trial.cameraId : cameraOf(selection) },
+      selection: stillThere(before, selection),
+      notice: null,
+    });
+  },
+  keep() {
+    const { trial, past } = get();
+    if (!trial) return;
+    set({
+      trial: null,
+      past: [...past, trial.before].slice(-HISTORY_LENGTH),
+      future: [],
+      started: true,
+    });
+    if (trial.change.kind === 'camera') {
+      set({ selection: { kind: 'camera', id: trial.change.camera.id } });
+    }
+  },
+  goBack() {
+    const { trial, selection } = get();
+    if (!trial) return;
+    set({ project: trial.before, trial: null, selection: stillThere(trial.before, selection) });
   },
   select: (selection) => set({ selection }),
   updateItem(kind, id, patch, live = false) {
@@ -233,7 +302,7 @@ export const usePlanner = create<State>()((set, get) => ({
               depth: depth / 2,
             };
     get().edit((p) => ({ ...p, [LISTS[kind]]: [...p[LISTS[kind]], item] }));
-    set({ selection: { kind, id } });
+    set({ selection: { kind, id }, tab: 'site' });
   },
   remove(kind, id) {
     get().edit((p) => ({
@@ -242,22 +311,29 @@ export const usePlanner = create<State>()((set, get) => ({
     }));
   },
   setFromAbove: (fromAbove) => set({ fromAbove }),
+  setTab: (tab) => set({ tab }),
   notify: (notice) => set({ notice }),
 }));
 
-/** Saves changes for the next visit, at most twice a second. */
+/** Saves changes for the next visit, at most twice a second. A change on trial is not saved. */
 export function startAutosave(): () => void {
+  const save = () => {
+    const { project, trial } = usePlanner.getState();
+    writeStorage(trial?.before ?? project);
+  };
   // A plan from a link is saved at once, because its link is taken out of the address.
-  writeStorage(usePlanner.getState().project);
+  if (usePlanner.getState().started) save();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
     if (timer === undefined) return;
     clearTimeout(timer);
     timer = undefined;
-    writeStorage(usePlanner.getState().project);
+    save();
   };
   const stop = usePlanner.subscribe((state, before) => {
-    if (state.project !== before.project) timer ??= setTimeout(flush, 500);
+    // Keeping a change on trial does not change the project that is shown.
+    const changed = state.project !== before.project || state.trial !== before.trial;
+    if (state.started && (changed || !before.started)) timer ??= setTimeout(flush, 500);
   });
   addEventListener('pagehide', flush);
   return () => {
@@ -269,9 +345,11 @@ export function startAutosave(): () => void {
 
 /** Opens the plan when a link is pasted into a tab that already runs the planner. */
 export function followLinks(): () => void {
-  const clear = () => history.replaceState(null, '', location.pathname + location.search);
+  // A shorter address avoids sharing an old version.
+  const clear = () =>
+    history.replaceState(null, '', location.pathname + location.search + PLANNER_HASH);
   const onChange = () => {
-    if (!location.hash) return;
+    if (!isLink(location.hash)) return;
     const { load, notify } = usePlanner.getState();
     try {
       const project = fromLinkHash(location.hash);
@@ -282,8 +360,8 @@ export function followLinks(): () => void {
     }
     clear();
   };
-  // The first link has been read by now. A shorter address avoids sharing an old version.
-  if (location.hash) clear();
+  // The first link has been read by now.
+  if (isLink(location.hash)) clear();
   addEventListener('hashchange', onChange);
   return () => removeEventListener('hashchange', onChange);
 }

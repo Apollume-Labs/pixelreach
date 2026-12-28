@@ -2,12 +2,13 @@ import type { Suggestion } from '../core/suggest';
 import { usePlanner } from '../state/store';
 import { changeLabel, percent, workloadLabel } from './wording';
 
+/** Single changes that help. A press shows one on the site, a second press takes it back. */
 export function Suggestions({ list }: { list: Suggestion[] | null }) {
-  const project = usePlanner((s) => s.project);
-  const apply = usePlanner((s) => s.apply);
+  const plan = usePlanner((s) => s.trial?.before ?? s.project);
+  const tried = usePlanner((s) => s.trial?.change ?? null);
+  const { tryOut, goBack } = usePlanner.getState();
   return (
-    <section className="suggestions" aria-busy={list === null}>
-      <h2>What would help most</h2>
+    <div className="suggestions" aria-busy={list === null}>
       {list === null && <p className="muted">Trying out changes…</p>}
       {list?.length === 0 && (
         <p className="muted">
@@ -16,20 +17,25 @@ export function Suggestions({ list }: { list: Suggestion[] | null }) {
       )}
       {list && list.length > 0 && (
         <ul>
-          {list.map((suggestion) => (
-            <li key={suggestion.change.kind}>
-              <button type="button" onClick={() => apply(suggestion.change)}>
-                <span className="change">{changeLabel(suggestion.change, project)}</span>
-                <span className="gain">{percent(suggestion.good)}</span>
-                <span className="cost">{workloadLabel(suggestion.workload)}</span>
+          {list.map(({ change, before, good, workload }) => (
+            <li key={change.kind}>
+              <button
+                type="button"
+                aria-pressed={change === tried}
+                onClick={() => (change === tried ? goBack() : tryOut(change))}
+              >
+                <span className="change">{changeLabel(change, plan)}</span>
+                <span className="gain">{percent(good)}</span>
+                <span className="cost">{workloadLabel(workload)}</span>
                 <span className="bar" aria-hidden="true">
-                  <span style={{ width: `${suggestion.good * 100}%` }} />
+                  <span className="after" style={{ width: `${good * 100}%` }} />
+                  <span className="before" style={{ width: `${before * 100}%` }} />
                 </span>
               </button>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }

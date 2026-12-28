@@ -2,7 +2,7 @@
 
 **See what your AI model will get from a camera, before you buy or mount anything.**
 
-![The planner showing a loading yard. Blue ground is seen well, orange ground is not.](docs/planner.png)
+![The planner showing a loading yard. White ground is seen well, orange ground often is not.](docs/planner.png)
 
 A 4K camera records a person 15 m away at about 145 pixels. Most detectors then shrink the frame
 to 640 pixels, and 24 are left. The camera is fine and the model still misses people.
@@ -34,14 +34,15 @@ npm run preview  # serves dist/ for a last look
 
 ## Use it
 
-1. Pick an example, or start from an empty site and set its size under "Sizes, limits and site".
+1. Pick an example, or start from an empty site and set its size in the Model tab, under
+   "Change limits and site size".
 2. Add blocks for walls, shelves and vehicles that hide things. Drag them in the 3D view, or type
    their position.
-3. Add cameras. Set direction, tilt, lens, height, resolution and shutter.
-4. Choose the model input and what to look for.
-5. If only some places matter, mark them with "Add area". Only those are then counted.
-6. Try the suggestions. Lens, height and aim are worked out for the selected camera. Undo takes
-   back any change.
+3. Add cameras. Set direction, tilt, field of view, height, resolution and shutter in the Site tab.
+4. Choose the model input and what to look for in the Model tab.
+5. If only some places matter, mark them with "Area that counts". Only those are then counted.
+6. Press a suggestion under "What helps" to try it out on the site. Keep it, or go back. Lens,
+   height and aim are worked out for the selected camera. Undo takes back any change.
 
 Save writes a small JSON file. Copy link puts the whole plan inside the link. Print report gives a
 page with the result, the camera list and the assumptions.

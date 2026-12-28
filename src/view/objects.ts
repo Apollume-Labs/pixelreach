@@ -1,8 +1,6 @@
 import {
   BoxGeometry,
   BufferGeometry,
-  CapsuleGeometry,
-  Color,
   CylinderGeometry,
   DoubleSide,
   EdgesGeometry,
@@ -14,57 +12,35 @@ import {
   type Material,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
   type Object3D,
   SphereGeometry,
   type Texture,
-  Vector3,
 } from 'three';
 import { createLens, verticalFov } from '../core/optics';
 import type { Block, Camera, Target, Zone } from '../core/types';
 import { DEG } from '../core/vec';
+import type { Look } from './looks';
+import { createPerson } from './person';
+import { paint, solid, toScene } from './solids';
 
-/** Layers: what everybody sees, planning marks, and what only the cameras see. */
-export const LAYER = { world: 0, marks: 1, cameraOnly: 2 } as const;
-
-export const COLORS = {
-  ink: '#10131a',
-  good: '#1858e8',
-  small: '#ff9e3d',
-  ground: '#cbced1',
-  block: '#eceef0',
-  signal: '#ff6a00',
-  mark: '#6b727c',
-};
-
-/** Site coordinates (z up) to scene coordinates (y up). */
-export const toScene = (x: number, y: number, z: number): Vector3 => new Vector3(x, z, -y);
-
-const paint = (color: string) => new MeshLambertMaterial({ color: new Color(color) });
-
-function solid(geometry: BufferGeometry, material: Material, x = 0, y = 0, z = 0): Mesh {
-  const mesh = new Mesh(geometry, material);
-  mesh.position.set(x, y, z);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
+/** Layers: what is really on the site, and planning marks. */
+export const LAYER = { world: 0, marks: 1 } as const;
 
 const onLayer = <T extends Object3D>(object: T, layer: number): T => {
   object.traverse((child) => child.layers.set(layer));
   return object;
 };
 
-export function createBlock(block: Block, selected: boolean): Group {
+export function createBlock(block: Block, look: Look, selected: boolean): Group {
   const group = new Group();
   const geometry = new BoxGeometry(block.width, block.height, block.depth);
-  const material = paint(COLORS.block);
+  const material = paint(look.block);
   // A camera that ends up inside a block should see its walls, not look through them.
   material.side = DoubleSide;
   group.add(solid(geometry, material));
   const edges = new LineSegments(
     new EdgesGeometry(geometry),
-    new LineBasicMaterial({ color: selected ? COLORS.signal : '#aab0b6' }),
+    new LineBasicMaterial({ color: selected ? look.ink : look.blockEdge }),
   );
   group.add(onLayer(edges, LAYER.marks));
   group.position.copy(toScene(block.x, block.y, block.height / 2));
@@ -72,7 +48,7 @@ export function createBlock(block: Block, selected: boolean): Group {
   return group;
 }
 
-export function createZone(zone: Zone, selected: boolean): Group {
+export function createZone(zone: Zone, look: Look, selected: boolean): Group {
   const group = new Group();
   const y = 0.04;
   const corners = [
@@ -85,14 +61,14 @@ export function createZone(zone: Zone, selected: boolean): Group {
   group.add(
     new LineLoop(
       new BufferGeometry().setFromPoints(corners),
-      new LineBasicMaterial({ color: selected ? COLORS.signal : COLORS.ink }),
+      new LineBasicMaterial({ color: selected ? look.ink : look.mark }),
     ),
   );
   return onLayer(group, LAYER.marks);
 }
 
-/** A camera body, its pole and the four edges of what it sees. */
-export function createCamera(camera: Camera, selected: boolean, reach: number): Group {
+/** A camera body, its pole and the shape of what it sees. */
+export function createCamera(camera: Camera, look: Look, selected: boolean, reach: number): Group {
   const group = new Group();
   const lens = createLens(camera);
   const at = toScene(camera.x, camera.y, camera.height);
@@ -110,9 +86,22 @@ export function createCamera(camera: Camera, selected: boolean, reach: number): 
   };
   const corners = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)] as const;
   const points = corners.flatMap((c, i) => [at, c, c, corners[(i + 1) % 4]!]);
-  const color = selected ? COLORS.ink : COLORS.mark;
+  const color = selected ? look.ink : look.mark;
   group.add(
     new LineSegments(new BufferGeometry().setFromPoints(points), new LineBasicMaterial({ color })),
+  );
+  const sides = corners.flatMap((c, i) => [at, c, corners[(i + 1) % 4]!]);
+  group.add(
+    new Mesh(
+      new BufferGeometry().setFromPoints(sides),
+      new MeshBasicMaterial({
+        color: look.ink,
+        transparent: true,
+        opacity: look.viewFill,
+        side: DoubleSide,
+        depthWrite: false,
+      }),
+    ),
   );
   const pole = new Mesh(
     new CylinderGeometry(0.04, 0.04, camera.height, 8),
@@ -122,33 +111,11 @@ export function createCamera(camera: Camera, selected: boolean, reach: number): 
   group.add(pole);
   const body = new Mesh(
     new SphereGeometry(reach * 0.055, 20, 14),
-    new MeshBasicMaterial({ color: selected ? COLORS.signal : COLORS.ink }),
+    new MeshBasicMaterial({ color }),
   );
   body.position.copy(at);
   group.add(body);
   return onLayer(group, LAYER.marks);
-}
-
-function createPerson(height: number): Group {
-  const group = new Group();
-  const u = height / 1.7;
-  const dark = paint('#1b2130');
-  const vest = paint(COLORS.signal);
-  const skin = paint('#b98563');
-  for (const side of [-0.09, 0.09]) {
-    group.add(solid(new CapsuleGeometry(0.075 * u, 0.62 * u, 4, 10), dark, side * u, 0.4 * u, 0));
-  }
-  const chest = solid(new CapsuleGeometry(0.17 * u, 0.32 * u, 6, 14), vest, 0, 1.07 * u, 0);
-  chest.scale.z = 0.72;
-  group.add(chest);
-  for (const side of [-0.215, 0.215]) {
-    group.add(solid(new CapsuleGeometry(0.05 * u, 0.42 * u, 4, 10), vest, side * u, 1.02 * u, 0));
-  }
-  group.add(solid(new SphereGeometry(0.115 * u, 18, 14), skin, 0, 1.56 * u, 0));
-  group.add(
-    solid(new SphereGeometry(0.125 * u, 18, 10, 0, 7, 0, 1.5), paint('#f3f4f5'), 0, 1.575 * u, 0),
-  );
-  return group;
 }
 
 function createWheels(group: Group, length: number, width: number, radius: number): void {
@@ -163,13 +130,13 @@ function createWheels(group: Group, length: number, width: number, radius: numbe
 }
 
 /** The sample target, about as large as the box that the calculations use. */
-export function createTarget(target: Target): Group {
+export function createTarget(target: Target, look: Look): Group {
   const { length, width, height } = target;
   const group = new Group();
-  const body = paint(COLORS.signal);
+  const body = paint(look.signal);
   const glass = paint('#2a313d');
   if (target.kind === 'person') {
-    group.add(createPerson(height));
+    group.add(createPerson(height, look.signal));
   } else if (target.kind === 'car') {
     const low = height * 0.42;
     group.add(solid(new BoxGeometry(length, low, width), body, 0, height * 0.19 + low / 2, 0));
@@ -209,7 +176,7 @@ export function createTarget(target: Target): Group {
       group.add(wheel);
     }
     group.add(solid(new BoxGeometry(length * 0.55, 0.06, 0.05), rubber, 0, 0.6, 0));
-    const rider = createPerson(height * 0.72);
+    const rider = createPerson(height * 0.72, look.signal);
     rider.position.y = height * 0.28;
     group.add(rider);
   } else {
@@ -219,7 +186,7 @@ export function createTarget(target: Target): Group {
 }
 
 /** Lines on the ground every few metres, to make distance readable. */
-export function createGrid(width: number, depth: number): LineSegments {
+export function createGrid(width: number, depth: number, look: Look): LineSegments {
   const step = Math.max(width, depth) > 120 ? 20 : Math.max(width, depth) > 25 ? 5 : 1;
   const points: number[] = [];
   const line = (x1: number, y1: number, x2: number, y2: number) => {
@@ -230,7 +197,7 @@ export function createGrid(width: number, depth: number): LineSegments {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(points, 3));
   return onLayer(
-    new LineSegments(geometry, new LineBasicMaterial({ color: '#b7bbc0' })),
+    new LineSegments(geometry, new LineBasicMaterial({ color: look.grid })),
     LAYER.marks,
   );
 }

@@ -12,9 +12,12 @@ export function toLinkHash(project: Project): string {
   return PREFIX + btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
 
+/** Whether an address holds a project, readable or not. */
+export const isLink = (hash: string): boolean => hash.startsWith(PREFIX);
+
 /** Reads a project from an address. Returns null when the address holds none. */
 export function fromLinkHash(hash: string): Project | null {
-  if (!hash.startsWith(PREFIX)) return null;
+  if (!isLink(hash)) return null;
   const code = hash.slice(PREFIX.length);
   if (code.length > MAX_LENGTH) throw new ProjectError('This link is too long to open.');
   let data: unknown;

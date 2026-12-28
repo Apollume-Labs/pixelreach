@@ -15,7 +15,9 @@ export type Change =
 
 export interface Suggestion {
   change: Change;
-  /** Share of the counted ground seen well after the change. */
+  /** Share of the counted ground seen well before the change. */
+  before: number;
+  /** The same share after the change. */
   good: number;
   /** Work for the model on one frame, compared with now. 1 is the same. */
   workload: number;
@@ -249,6 +251,7 @@ export function suggest(project: Project, cameraId: string | null, limit = 5): S
       const after = applyChange(project, change);
       return {
         change,
+        before: now,
         good: fine(change),
         workload: base === 0 ? 1 : workloadOf(after.model, after.cameras) / base,
       };

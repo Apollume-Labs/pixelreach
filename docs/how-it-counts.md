@@ -50,9 +50,9 @@ lens to the point.
 
 | Verdict | Rule                                                      | Colour |
 | ------- | --------------------------------------------------------- | ------ |
-| Good    | Enough of it in view, and at least the smallest size      | Blue   |
+| Good    | Enough of it in view, and at least the smallest size      | White  |
 | Small   | Enough of it in view, and at least half the smallest size | Orange |
-| Not     | Smaller than that, hidden, or outside the frame           | Grey   |
+| Not     | Smaller than that, hidden, or outside the frame           | Dark   |
 
 The defaults are 32 pixels and 60% in view.
 
@@ -93,8 +93,8 @@ For an object that crosses the view at speed `v` with an exposure time `t`:
 blur in model pixels = v · t · (f / d) · scale
 ```
 
-"Sharp up to" is the longest exposure that keeps this within one pixel. Blur is shown but does not
-change the verdict.
+The Site tab names the longest shutter time that keeps this within one pixel. Blur is shown but does
+not change the verdict.
 
 ## What is left out
 
