@@ -11,7 +11,6 @@ test.beforeEach(async ({ page }) => {
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(message.text());
   });
-  test.info().annotations.push({ type: 'problems', description: '' });
   (page as Page & { problems?: string[] }).problems = problems;
   await page.goto('/');
   await expect(finding(page)).toContainText('%');
@@ -94,6 +93,65 @@ test('a wrong file is refused and the plan stays', async ({ page }) => {
   await expect(page.getByLabel('Name of this plan')).toHaveValue('Loading yard');
 });
 
+test('typing a new site size moves nothing', async ({ page }) => {
+  await page.getByText('Sizes, limits and site').click();
+  const width = page.getByRole('spinbutton', { name: 'Site width' });
+  await width.click();
+  await width.press('ControlOrMeta+a');
+  await width.pressSequentially('100');
+  await width.press('Enter');
+  await expect(width).toHaveValue('100');
+  await expect(page.getByRole('spinbutton', { name: 'Across' })).toHaveValue('24');
+});
+
+test('a link opens in a new browser and is still there after a reload', async ({
+  page,
+  browser,
+}) => {
+  const hash = await page.evaluate(() => {
+    const plan = JSON.parse(localStorage.getItem('pixelreach.project')!) as { name: string };
+    return `#p=${btoa(JSON.stringify({ ...plan, name: 'From a link' }))}`;
+  });
+  const context = await browser.newContext();
+  const visitor = await context.newPage();
+  await visitor.goto(new URL(`/${hash}`, page.url()).href);
+  const name = visitor.getByLabel('Name of this plan');
+  await expect(name).toHaveValue('From a link');
+  expect(visitor.url()).not.toContain('#p=');
+  await visitor.reload();
+  await expect(name).toHaveValue('From a link');
+  await context.close();
+
+  // The same link in a tab that already runs the planner.
+  await page.evaluate((next) => (location.hash = next), hash);
+  await expect(page.getByLabel('Name of this plan')).toHaveValue('From a link');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByLabel('Name of this plan')).toHaveValue('Loading yard');
+});
+
+test('the report shows the site that is open', async ({ page }) => {
+  await expect(suggestions(page).first()).toBeVisible();
+  const prepare = () => page.evaluate(() => dispatchEvent(new Event('beforeprint')));
+  const picture = () => page.locator('.report img').getAttribute('src');
+  await prepare();
+  const first = await picture();
+  await page.getByLabel('Start from an example').selectOption('Car park');
+  await prepare();
+  await expect(page.locator('.report h1')).toHaveText('Car park');
+  expect(await picture()).not.toBe(first);
+});
+
+test('the whole site is in the picture from the start', async ({ page, isMobile }) => {
+  // This size once showed only a part, because the first picture came before the first plan.
+  if (!isMobile) await page.setViewportSize({ width: 960, height: 700 });
+  await page.reload();
+  await expect(suggestions(page).first()).toBeVisible();
+  const view = page.locator('.site-view');
+  const start = await view.screenshot();
+  await page.getByRole('button', { name: 'Show all' }).click();
+  await expect.poll(async () => (await view.screenshot()).equals(start)).toBe(true);
+});
+
 test('nothing is cut off sideways', async ({ page }) => {
   const extra = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -132,6 +190,25 @@ test.describe('with a mouse', () => {
     await expect(distance).not.toHaveText(before);
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect(distance).toHaveText(before);
+  });
+
+  test('what is being typed stays with its own item', async ({ page }) => {
+    await page.getByLabel('Start from an example').selectOption('Car park');
+    await page.getByRole('button', { name: 'From above' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Gate');
+    const height = page.getByRole('spinbutton', { name: 'Height' });
+    await height.fill('5');
+    const area = (await page.locator('.site-view canvas').boundingBox())!;
+    const scale = Math.min((area.width * 0.9) / 70, (area.height * 0.9) / 44);
+    // The pay kiosk at 9 by 34 m.
+    await page.mouse.click(
+      area.x + area.width / 2 + (9 - 35) * scale,
+      area.y + area.height / 2 - (34 - 22) * scale,
+    );
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Pay kiosk');
+    await expect(height).toHaveValue('2.8');
+    await page.getByRole('button', { name: 'Gate', exact: true }).click();
+    await expect(height).toHaveValue('5');
   });
 
   test('a copied link holds the plan', async ({ page, context }) => {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createViewer, measure, measureBest } from '../core/measure';
+import { covers, toSolid } from '../core/blocking';
+import { type CameraMeasurement, createViewer } from '../core/measure';
 import { bestRun, type Rect } from '../core/optics';
 import { TARGET_NAMES } from '../core/targets';
 import { usePlanner } from '../state/store';
@@ -15,30 +16,20 @@ function show(canvas: HTMLCanvasElement | null, picture: ImageData): void {
   canvas.getContext('2d')!.putImageData(picture, 0, 0);
 }
 
+interface Props {
+  scene: SiteScene | null;
+  found: CameraMeasurement | null;
+}
+
 /** The same piece of the frame twice: as recorded, and as the model gets it. */
-export function ModelView({ scene }: { scene: SiteScene | null }) {
+export function ModelView({ scene, found }: Props) {
   const project = usePlanner((s) => s.project);
-  const selection = usePlanner((s) => s.selection);
+  const camera = found?.camera ?? null;
   const [split, setSplit] = useState(50);
   const [whole, setWhole] = useState(false);
   const frameCamera = useRef<FrameCamera | null>(null);
   const recorded = useRef<HTMLCanvasElement>(null);
   const received = useRef<HTMLCanvasElement>(null);
-
-  // The selected camera, or the one that sees the sample target best.
-  const { camera, found } = useMemo(() => {
-    const selected =
-      selection?.kind === 'camera' ? project.cameras.find((c) => c.id === selection.id) : undefined;
-    if (selected) {
-      const viewer = createViewer(selected, project);
-      return {
-        camera: selected,
-        found: measure(viewer, project.target, project.rules, project.probe),
-      };
-    }
-    const best = measureBest(project, project.probe);
-    return { camera: best?.camera ?? null, found: best };
-  }, [project, selection]);
 
   const frame = useMemo(() => {
     if (!camera) return null;
@@ -77,7 +68,10 @@ export function ModelView({ scene }: { scene: SiteScene | null }) {
   }, [scene, camera, frame, project]);
 
   const { one } = TARGET_NAMES[project.target.kind];
-  const inFrame = found && found.verdict !== 'outside';
+  const around =
+    camera && project.blocks.find((b) => camera.height < b.height && covers(toSolid(b), camera));
+  const inFrame = found && !around && found.verdict !== 'outside';
+  const kept = found ? found.modelPixels / found.cameraPixels : 1;
   const asPercent = (value: number, total: number) => `${(value / total) * 100}%`;
 
   return (
@@ -131,15 +125,19 @@ export function ModelView({ scene }: { scene: SiteScene | null }) {
           </div>
         </>
       )}
-      <h2 className="verdict">{verdictLine(project, camera, found)}</h2>
+      <h2 className="verdict">
+        {around
+          ? `${camera.name} is inside ${around.name}, so it sees nothing. Move it out.`
+          : verdictLine(project, camera, found)}
+      </h2>
       {inFrame && (
         <>
           <p className="muted">
             {camera!.name} records {Math.round(found.cameraPixels)} px.{' '}
             {found.verdict === 'hidden'
               ? 'A block or the edge of the frame hides the rest.'
-              : found.modelPixels < found.cameraPixels - 0.5
-                ? 'Most detail is lost when the frame is shrunk for the model.'
+              : kept < 0.995
+                ? `${kept < 0.5 ? 'Most' : 'Some'} detail is lost when the frame is shrunk for the model.`
                 : 'Nothing is lost on the way to the model.'}
           </p>
           <dl className="facts">

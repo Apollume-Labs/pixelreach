@@ -185,6 +185,11 @@ aside {
   background: #ffe3cc;
 }
 
+.notice input {
+  flex: 1;
+  padding: 0 10px;
+}
+
 .finding {
   display: flex;
   flex-direction: column;
@@ -503,12 +508,6 @@ legend {
   margin-left: -1px;
 }
 
-.warning {
-  padding: 10px 12px;
-  background: #ffe3cc;
-  font-weight: 600;
-}
-
 .remove {
   align-self: flex-start;
 }
@@ -544,6 +543,7 @@ summary {
   }
 
   .site-view {
+    flex: none;
     height: 46vh;
     height: 46svh;
   }

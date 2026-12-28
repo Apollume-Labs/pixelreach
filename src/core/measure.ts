@@ -39,6 +39,8 @@ export interface Measurement {
   blurPixels: number;
   /** Longest exposure that keeps the smear within one model pixel, in seconds. */
   sharpExposure: number;
+  /** True when the target was measured facing along y, false along x. */
+  turned: boolean;
   /** The object's box in camera pixels, cut to the frame. */
   box: Rect | null;
 }
@@ -62,7 +64,7 @@ export const createViewer = (
   solids,
 });
 
-/** Closer than this to the lens plane, a box can't be projected in a useful way. */
+/** Edges are cut this far in front of the lens, because nothing behind it can be projected. */
 const NEAR = 0.05;
 const SAMPLE_SPREAD = 0.8;
 const SAMPLE_HEIGHTS = [0.1, 0.5, 0.9];
@@ -91,23 +93,41 @@ function measureHeading(
     lookDown: Math.atan2(drop, ground) / DEG,
     blurPixels: 0,
     sharpExposure: Infinity,
+    turned: !alongX,
     box: null,
   };
+
+  // Bit 0 is x, bit 1 is y, bit 2 is z.
+  const corners = Array.from({ length: 8 }, (_, bits): Vec3 => [
+    at.x + (bits & 1 ? halfX : -halfX),
+    at.y + (bits & 2 ? halfY : -halfY),
+    bits & 4 ? target.height : 0,
+  ]);
+  const depths = corners.map((corner) => project(lens, corner).depth);
 
   let left = Infinity;
   let right = -Infinity;
   let top = Infinity;
   let bottom = -Infinity;
-  for (const x of [at.x - halfX, at.x + halfX]) {
-    for (const y of [at.y - halfY, at.y + halfY]) {
-      for (const z of [0, target.height]) {
-        const p = project(lens, [x, y, z]);
-        if (p.depth < NEAR) return result;
-        left = Math.min(left, p.u);
-        right = Math.max(right, p.u);
-        top = Math.min(top, p.v);
-        bottom = Math.max(bottom, p.v);
-      }
+  const include = (point: Vec3) => {
+    const { u, v } = project(lens, point);
+    left = Math.min(left, u);
+    right = Math.max(right, u);
+    top = Math.min(top, v);
+    bottom = Math.max(bottom, v);
+  };
+  for (let from = 0; from < 8; from++) {
+    const near = depths[from]!;
+    if (near >= NEAR) include(corners[from]!);
+    for (const bit of [1, 2, 4]) {
+      const to = from ^ bit;
+      const far = depths[to]!;
+      if (near >= NEAR || far <= NEAR) continue;
+      // This edge crosses the cutting plane.
+      const t = (NEAR - near) / (far - near);
+      const a = corners[from]!;
+      const b = corners[to]!;
+      include([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]);
     }
   }
   if (right <= 0 || left >= lens.wide || bottom <= 0 || top >= lens.high) return result;
@@ -122,11 +142,11 @@ function measureHeading(
   result.box = box;
   result.cameraPixels = Math.sqrt((box.right - box.left) * (box.bottom - box.top));
   result.modelPixels = result.cameraPixels * run.scale;
-  const pixelsPerMetre = (lens.focal / project(lens, middle).depth) * run.scale;
+  const pixelsPerMetre = (lens.focal / Math.max(NEAR, project(lens, middle).depth)) * run.scale;
   result.blurPixels = target.speed * camera.exposure * pixelsPerMetre;
   result.sharpExposure = target.speed > 0 ? 1 / (target.speed * pixelsPerMetre) : Infinity;
 
-  // Nine points on the side that faces the camera.
+  // Nine points on an upright plane through the middle of the object, square to the view.
   const sideX = ground > 0 ? -dy / ground : 1;
   const sideY = ground > 0 ? dx / ground : 0;
   const reach = (Math.abs(sideX) * halfX + Math.abs(sideY) * halfY) * SAMPLE_SPREAD;
@@ -181,4 +201,12 @@ export function measureBest(project_: Project, at: Point): CameraMeasurement | n
     if (!best || compareMeasurements(found, best) > 0) best = { ...found, camera };
   }
   return best;
+}
+
+/** What a chosen camera sees of the sample target. Without a choice, the best camera answers. */
+export function measureProbe(project_: Project, cameraId: string | null): CameraMeasurement | null {
+  const camera = project_.cameras.find((c) => c.id === cameraId);
+  if (!camera) return measureBest(project_, project_.probe);
+  const viewer = createViewer(camera, project_);
+  return { ...measure(viewer, project_.target, project_.rules, project_.probe), camera };
 }

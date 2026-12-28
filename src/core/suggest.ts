@@ -1,5 +1,5 @@
 import { covers, toSolid } from './blocking';
-import { COARSE_CELLS, computeCoverage } from './coverage';
+import { CELL, COARSE_CELLS, createGrid, FINE_CELLS, rate, shareOf } from './coverage';
 import { modelRuns } from './optics';
 import { MAX_CAMERAS } from './schema';
 import type { Camera, Model, Point, Project } from './types';
@@ -95,26 +95,68 @@ function mounts(project: Project, height: number): Point[] {
 
 const round = (value: number, step: number) => Number((Math.round(value / step) * step).toFixed(3));
 
+/** The best few on the coarse grid are compared again on the fine one. */
+const FINALISTS = 3;
+
+/** Works out the share seen well after a change, without repeating what the change leaves alone. */
+function createJudge(project: Project, maxCells: number) {
+  const grid = createGrid(project, maxCells);
+  const others = new Map<string, Uint8Array>();
+  const without = (id: string) => {
+    let values = others.get(id);
+    if (!values) {
+      values = rate(
+        grid,
+        project,
+        project.cameras.filter((c) => c.id !== id),
+      );
+      others.set(id, values);
+    }
+    return values;
+  };
+  return (change: Change): number => {
+    const after = applyChange(project, change);
+    const id =
+      change.kind === 'camera'
+        ? change.camera.id
+        : 'cameraId' in change
+          ? change.cameraId
+          : undefined;
+    const values =
+      id === undefined
+        ? rate(grid, after)
+        : rate(
+            grid,
+            after,
+            after.cameras.filter((c) => c.id === id),
+            without(id),
+          );
+    return shareOf(grid, values, CELL.good);
+  };
+}
+
 /**
  * Tries changes one at a time and returns those that help, best first, at most one of each kind.
- * Candidates are compared on a coarse grid. The winners are measured again on the fine one.
+ * Lens, height and aim are tried for one camera: the given one, or else the first.
  */
 export function suggest(project: Project, cameraId: string | null, limit = 5): Suggestion[] {
-  const now = computeCoverage(project);
+  const fineGrid = createGrid(project);
+  const now = shareOf(fineGrid, rate(fineGrid, project), CELL.good);
   const base = workloadOf(project.model, project.cameras);
-  const coarse = (change: Change) =>
-    computeCoverage(applyChange(project, change), COARSE_CELLS).good;
+  const coarse = createJudge(project, COARSE_CELLS);
+  const fine = createJudge(project, FINE_CELLS);
   const pick = (changes: Change[]): Change | null => {
-    let best: Change | null = null;
-    let bestGood = -1;
-    for (const change of changes) {
-      const good = coarse(change);
-      if (good > bestGood) {
-        best = change;
-        bestGood = good;
-      }
-    }
-    return best;
+    const finalists = changes
+      .map((change) => ({ change, good: coarse(change) }))
+      .sort((a, b) => b.good - a.good)
+      .slice(0, FINALISTS)
+      .map(({ change }) => ({ change, good: fine(change) }));
+    return (
+      finalists.reduce<(typeof finalists)[number] | null>(
+        (best, next) => (best && best.good >= next.good ? best : next),
+        null,
+      )?.change ?? null
+    );
   };
 
   const winners: (Change | null)[] = [];
@@ -123,7 +165,7 @@ export function suggest(project: Project, cameraId: string | null, limit = 5): S
   const nextInput = INPUTS.find((v) => v > model.input && model.input < largestFrame);
   if (nextInput) winners.push({ kind: 'input', input: nextInput });
 
-  // The smallest set of tiles that does as well as a larger one.
+  // Listed from few to many, so that a draw goes to the smaller set.
   winners.push(
     pick(
       TILES.filter(([x, y]) => x * y > model.tilesX * model.tilesY).map(([tilesX, tilesY]) => ({
@@ -207,11 +249,11 @@ export function suggest(project: Project, cameraId: string | null, limit = 5): S
       const after = applyChange(project, change);
       return {
         change,
-        good: computeCoverage(after).good,
+        good: fine(change),
         workload: base === 0 ? 1 : workloadOf(after.model, after.cameras) / base,
       };
     })
-    .filter((s) => s.good >= now.good + 0.01)
+    .filter((s) => s.good >= now + 0.01)
     .sort((a, b) => b.good - a.good)
     .slice(0, limit);
 }

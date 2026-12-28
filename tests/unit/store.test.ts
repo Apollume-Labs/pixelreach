@@ -26,6 +26,20 @@ describe('history', () => {
     expect(planner().project.cameras[0]!.x).toBe(3);
   });
 
+  it('keeps separate choices as separate steps', () => {
+    for (const fov of [40, 60]) planner().updateItem('camera', 'camera-1', { fov });
+    planner().undo();
+    expect(planner().project.cameras[0]!.fov).toBe(40);
+  });
+
+  it('ignores a choice that changes nothing', () => {
+    planner().add('block');
+    planner().undo();
+    planner().updateItem('camera', 'camera-1', { fov: 90 });
+    expect(planner().past).toHaveLength(0);
+    expect(planner().future).toHaveLength(1);
+  });
+
   it('forgets the redo steps after a new edit', () => {
     planner().add('block');
     planner().undo();
@@ -69,6 +83,10 @@ describe('readStart', () => {
     expect(readStart(toLinkHash(project()), saved).project.name).toBe('Test site');
     expect(readStart('', saved).project.name).toBe('Saved');
     expect(readStart('', null).project).toBe(SCENES[0]);
+  });
+
+  it('hands back the saved plan that a link replaces', () => {
+    expect(readStart(toLinkHash(project()), saved).replaced?.name).toBe('Saved');
   });
 
   it('keeps the saved plan and explains when a link is broken', () => {

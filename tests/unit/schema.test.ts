@@ -67,6 +67,6 @@ describe('links', () => {
   it('ignores other addresses and explains broken links', () => {
     expect(fromLinkHash('#top')).toBeNull();
     expect(() => fromLinkHash('#p=%%%')).toThrow('incomplete');
-    expect(() => fromLinkHash(toLinkHash(project()).slice(0, 90))).toThrow(ProjectError);
+    expect(() => fromLinkHash(toLinkHash(project()).slice(0, 91))).toThrow('incomplete');
   });
 });

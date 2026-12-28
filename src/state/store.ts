@@ -14,6 +14,8 @@ export type Selection = { kind: ItemKind; id: string } | { kind: 'probe' } | nul
 export interface Notice {
   tone: 'info' | 'error';
   text: string;
+  /** An address for the person to copy by hand. */
+  link?: string;
 }
 
 interface State {
@@ -34,7 +36,12 @@ interface State {
   load: (project: Project) => void;
   apply: (change: Change) => void;
   select: (selection: Selection) => void;
-  updateItem: (kind: ItemKind, id: string, patch: Partial<Camera & Block & Zone>) => void;
+  updateItem: (
+    kind: ItemKind,
+    id: string,
+    patch: Partial<Camera & Block & Zone>,
+    live?: boolean,
+  ) => void;
   move: (target: NonNullable<Selection>, to: Point) => void;
   add: (kind: ItemKind) => void;
   remove: (kind: ItemKind, id: string) => void;
@@ -55,11 +62,15 @@ const stillThere = (project: Project, selection: Selection): Selection =>
       : null
     : selection;
 
+interface Start {
+  project: Project;
+  notice: Notice | null;
+  /** The plan from the last visit, when a link takes its place. */
+  replaced: Project | null;
+}
+
 /** The project to start with: from the link, then from the last visit, then an example. */
-export function readStart(
-  hash: string,
-  stored: string | null,
-): { project: Project; notice: Notice | null } {
+export function readStart(hash: string, stored: string | null): Start {
   const example = SCENES[0]!;
   const attempt = (read: () => Project | null): Project | null | Notice => {
     try {
@@ -70,11 +81,11 @@ export function readStart(
     }
   };
   const linked = attempt(() => fromLinkHash(hash));
-  if (linked && 'format' in linked) return { project: linked, notice: null };
+  const read = stored === null ? null : attempt(() => parseProjectText(stored));
+  const saved = read && 'format' in read ? read : null;
+  if (linked && 'format' in linked) return { project: linked, notice: null, replaced: saved };
   const notice = linked && 'tone' in linked ? linked : null;
-  const saved = stored === null ? null : attempt(() => parseProjectText(stored));
-  if (saved && 'format' in saved) return { project: saved, notice };
-  return { project: example, notice };
+  return { project: saved ?? example, notice, replaced: null };
 }
 
 function readStorage(): string | null {
@@ -98,7 +109,8 @@ let mergeKey: string | undefined;
 
 export const usePlanner = create<State>()((set, get) => ({
   project: start.project,
-  past: [],
+  // Undo brings back the plan that a link has replaced.
+  past: start.replaced ? [start.replaced] : [],
   future: [],
   selection: firstCamera(start.project),
   fromAbove: false,
@@ -108,7 +120,7 @@ export const usePlanner = create<State>()((set, get) => ({
   edit(change, key) {
     const { project, past } = get();
     const next = change(project);
-    if (next === project) return;
+    if (JSON.stringify(next) === JSON.stringify(project)) return;
     const merge = key !== undefined && key === mergeKey;
     mergeKey = key;
     set({
@@ -116,6 +128,7 @@ export const usePlanner = create<State>()((set, get) => ({
       past: merge ? past : [...past, project].slice(-HISTORY_LENGTH),
       future: [],
       selection: stillThere(next, get().selection),
+      notice: null,
     });
   },
   endMerge() {
@@ -154,7 +167,7 @@ export const usePlanner = create<State>()((set, get) => ({
     if (change.kind === 'camera') set({ selection: { kind: 'camera', id: change.camera.id } });
   },
   select: (selection) => set({ selection }),
-  updateItem(kind, id, patch) {
+  updateItem(kind, id, patch, live = false) {
     get().edit(
       (project) => ({
         ...project,
@@ -162,7 +175,7 @@ export const usePlanner = create<State>()((set, get) => ({
           item.id === id ? { ...item, ...patch } : item,
         ),
       }),
-      `${kind}:${id}:${Object.keys(patch).join()}`,
+      live ? `${kind}:${id}:${Object.keys(patch).join()}` : undefined,
     );
   },
   move(target, to) {
@@ -172,7 +185,7 @@ export const usePlanner = create<State>()((set, get) => ({
       y: Number(clamp(to.y, 0, site.depth).toFixed(2)),
     };
     if (target.kind === 'probe') get().edit((p) => ({ ...p, probe: at }), 'probe');
-    else get().updateItem(target.kind, target.id, at);
+    else get().updateItem(target.kind, target.id, at, true);
   },
   add(kind) {
     const { project, notify } = get();
@@ -234,6 +247,8 @@ export const usePlanner = create<State>()((set, get) => ({
 
 /** Saves changes for the next visit, at most twice a second. */
 export function startAutosave(): () => void {
+  // A plan from a link is saved at once, because its link is taken out of the address.
+  writeStorage(usePlanner.getState().project);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
     if (timer === undefined) return;
@@ -250,4 +265,25 @@ export function startAutosave(): () => void {
     stop();
     removeEventListener('pagehide', flush);
   };
+}
+
+/** Opens the plan when a link is pasted into a tab that already runs the planner. */
+export function followLinks(): () => void {
+  const clear = () => history.replaceState(null, '', location.pathname + location.search);
+  const onChange = () => {
+    if (!location.hash) return;
+    const { load, notify } = usePlanner.getState();
+    try {
+      const project = fromLinkHash(location.hash);
+      if (project) load(project);
+    } catch (error) {
+      if (!(error instanceof ProjectError)) throw error;
+      notify({ tone: 'error', text: error.message });
+    }
+    clear();
+  };
+  // The first link has been read by now. A shorter address avoids sharing an old version.
+  if (location.hash) clear();
+  addEventListener('hashchange', onChange);
+  return () => removeEventListener('hashchange', onChange);
 }

@@ -3,7 +3,6 @@ import {
   Group,
   HemisphereLight,
   Mesh,
-  MeshBasicMaterial,
   MeshLambertMaterial,
   PCFShadowMap,
   PerspectiveCamera,
@@ -19,7 +18,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Coverage } from '../core/coverage';
 import type { Point, Project } from '../core/types';
 import type { Selection } from '../state/store';
-import { createHeatmapTexture, paintHeatmap } from './heatmap';
+import { createHeatmap } from './heatmap';
 import {
   COLORS,
   createBlock,
@@ -65,9 +64,8 @@ export class SiteScene {
   readonly #resize: ResizeObserver;
   readonly #items = new Group();
   readonly #sun = new DirectionalLight('#ffffff', 2.1);
-  readonly #heatCanvas = document.createElement('canvas');
+  readonly #heat = new Group();
   #ground: Mesh | null = null;
-  #heat: Mesh<PlaneGeometry, MeshBasicMaterial> | null = null;
   #fixed = new Group();
   #size = { width: 0, depth: 0 };
   #top = 1;
@@ -92,7 +90,7 @@ export class SiteScene {
     this.scene.add(new HemisphereLight('#ffffff', '#b9bec6', 2.1));
     this.#sun.castShadow = true;
     this.#sun.shadow.mapSize.set(2048, 2048);
-    this.scene.add(this.#sun, this.#sun.target, this.#fixed, this.#items);
+    this.scene.add(this.#sun, this.#sun.target, this.#fixed, this.#heat, this.#items);
 
     // Listen before the controls do, so that dragging an object can switch them off.
     canvas.addEventListener('pointerdown', this.#onDown);
@@ -115,7 +113,7 @@ export class SiteScene {
     this.#controls.dispose();
     dispose(this.#items);
     dispose(this.#fixed);
-    this.#heat?.material.map?.dispose();
+    dispose(this.#heat);
     this.#renderer.dispose();
     this.#renderer.domElement.remove();
   }
@@ -127,7 +125,8 @@ export class SiteScene {
     });
   };
 
-  setProject(project: Project, selection: Selection): void {
+  /** The sample target is drawn in the direction in which it was measured. */
+  setProject(project: Project, selection: Selection, turned: boolean): void {
     const { width, depth } = project.site;
     if (width !== this.#size.width || depth !== this.#size.depth) {
       this.#size = { width, depth };
@@ -162,19 +161,25 @@ export class SiteScene {
     }
     const probe = createTarget(project.target);
     probe.position.copy(toScene(project.probe.x, project.probe.y, 0));
+    if (turned) probe.rotation.y = Math.PI / 2;
     add(probe, { kind: 'probe' });
     if (!this.#movedByPerson) this.#fit();
     this.requestDraw();
   }
 
   setCoverage(coverage: Coverage, site: Project['site']): void {
-    if (!this.#heat || site.width !== this.#size.width || site.depth !== this.#size.depth) return;
-    paintHeatmap(this.#heatCanvas, coverage, site);
-    this.#heat.material.map?.dispose();
-    this.#heat.material.map = createHeatmapTexture(this.#heatCanvas);
-    this.#heat.material.needsUpdate = true;
-    this.#heat.visible = true;
+    if (site.width !== this.#size.width || site.depth !== this.#size.depth) return;
+    this.#clearHeat();
+    for (const patch of coverage.patches) {
+      const mesh = createHeatmap(patch);
+      mesh.layers.set(LAYER.marks);
+      this.#heat.add(mesh);
+    }
     this.requestDraw();
+  }
+
+  #clearHeat(): void {
+    for (const child of [...this.#heat.children]) dispose(child);
   }
 
   setFromAbove(fromAbove: boolean): void {
@@ -197,6 +202,8 @@ export class SiteScene {
   }
 
   #draw(): void {
+    // Before the first project there is no distance yet, and a near plane of 0 breaks the lens.
+    if (this.#size.width === 0) return;
     // Near and far follow the distance, or flat layers flicker on large sites.
     const distance = this.#controls.getDistance();
     this.#eye.near = distance * 0.02;
@@ -208,7 +215,7 @@ export class SiteScene {
 
   #buildGround(): void {
     for (const child of [...this.#fixed.children]) dispose(child);
-    this.#heat?.material.map?.dispose();
+    this.#clearHeat();
     const { width, depth } = this.#size;
     const middle = toScene(width / 2, depth / 2, 0);
     const flat = <T extends Mesh>(mesh: T, height: number, layer: number): T => {
@@ -228,16 +235,7 @@ export class SiteScene {
       -0.05,
       LAYER.cameraOnly,
     );
-    this.#heat = flat(
-      new Mesh(
-        new PlaneGeometry(width, depth),
-        new MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false }),
-      ),
-      0.02,
-      LAYER.marks,
-    );
-    this.#heat.visible = false;
-    this.#fixed.add(this.#ground, surroundings, this.#heat, createGrid(width, depth));
+    this.#fixed.add(this.#ground, surroundings, createGrid(width, depth));
 
     const span = Math.hypot(width, depth) / 2 + 5;
     this.#sun.target.position.copy(middle);
@@ -321,6 +319,8 @@ export class SiteScene {
   #onDown = (event: PointerEvent): void => {
     if (event.button !== 0 || !event.isPrimary) return;
     this.#pressed = { x: event.clientX, y: event.clientY };
+    // Finish typing first, while the item that it belongs to is still selected.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const hit = this.#targetAt(this.#ray(event));
     if (!hit) return;
     this.#events.onSelect(hit.target);

@@ -11,14 +11,14 @@ Pixelreach shows this for a whole site. Place cameras and walls, choose the mode
 
 - where the model gets enough pixels, on the ground in 3D
 - the same person as the camera records them and as the model receives them, side by side
-- which single change helps most: tiles, a larger input, another lens, another angle, one more
+- which single change to try next: tiles, a larger input, another lens, another angle, one more
   camera, and what each one costs the model
 
 It runs in the browser. There is no account and no server, and nothing you draw leaves your computer.
 
 ## Run it
 
-You need Node.js 22 or newer.
+You need Node.js 22.13 or newer, or 24.
 
 ```bash
 npm install
@@ -40,7 +40,8 @@ npm run preview  # serves dist/ for a last look
 3. Add cameras. Set direction, tilt, lens, height, resolution and shutter.
 4. Choose the model input and what to look for.
 5. If only some places matter, mark them with "Add area". Only those are then counted.
-6. Try the suggestions. Undo takes back any change.
+6. Try the suggestions. Lens, height and aim are worked out for the selected camera. Undo takes
+   back any change.
 
 Save writes a small JSON file. Copy link puts the whole plan inside the link. Print report gives a
 page with the result, the camera list and the assumptions.

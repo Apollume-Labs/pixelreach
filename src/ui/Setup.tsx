@@ -1,3 +1,4 @@
+import { fitToSite } from '../core/fit';
 import { modelRuns } from '../core/optics';
 import { LIMITS } from '../core/schema';
 import { TARGET_KINDS, TARGET_NAMES, TARGETS } from '../core/targets';
@@ -16,23 +17,29 @@ const TILES = [
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** Adds the current value when it is not one of the usual ones, so that something is always on. */
+function withCurrent<T>(options: { value: T; label: string }[], value: T, label: string) {
+  return options.some((o) => o.value === value) ? options : [...options, { value, label }];
+}
+
 /** The model, what it looks for and the rules that count as seen. */
 export function Setup() {
   const project = usePlanner((s) => s.project);
   const edit = usePlanner((s) => s.edit);
-  const endMerge = usePlanner((s) => s.endMerge);
+
   const { model, target, rules, site } = project;
 
   const set = <K extends 'model' | 'target' | 'rules' | 'site'>(
     key: K,
     patch: Partial<Project[K]>,
   ) => {
-    edit((p) => ({ ...p, [key]: { ...p[key], ...patch } }), `${key}:${Object.keys(patch).join()}`);
+    edit((p) => ({ ...p, [key]: { ...p[key], ...patch } }));
   };
   const setSize = (patch: Partial<Target>) => set('target', { kind: 'custom', ...patch });
   const setSite = (patch: Partial<Project['site']>) =>
-    edit((p) => fitToSite({ ...p, site: { ...p.site, ...patch } }), 'site');
+    edit((p) => fitToSite({ ...p, site: { ...p.site, ...patch } }));
 
+  const tiles = `${model.tilesX}x${model.tilesY}`;
   const camera = project.cameras[0];
   const runs = camera ? modelRuns(model, camera.pixelsWide, camera.pixelsHigh).length : 1;
 
@@ -41,14 +48,14 @@ export function Setup() {
       <h2>Model and target</h2>
       <Choice
         legend="Model input, px"
-        options={INPUTS}
+        options={withCurrent(INPUTS, model.input, String(model.input))}
         value={model.input}
         onChange={(input) => set('model', { input })}
       />
       <Choice
         legend="Cut the frame into tiles"
-        options={TILES}
-        value={`${model.tilesX}x${model.tilesY}`}
+        options={withCurrent(TILES, tiles, `${model.tilesX} × ${model.tilesY}`)}
+        value={tiles}
         onChange={(value) => {
           const [tilesX, tilesY] = value.split('x').map(Number) as [number, number];
           set('model', { tilesX, tilesY });
@@ -86,14 +93,12 @@ export function Setup() {
             value={rules.minPixels}
             limits={LIMITS.minPixels}
             onChange={(minPixels) => set('rules', { minPixels })}
-            onDone={endMerge}
           />
           <Field
             label="Part in view, %"
             value={Math.round(rules.minShare * 100)}
             limits={[10, 100]}
             onChange={(share) => set('rules', { minShare: share / 100 })}
-            onDone={endMerge}
           />
           <Field
             label="Target length"
@@ -102,7 +107,6 @@ export function Setup() {
             value={target.length}
             limits={LIMITS.targetSide}
             onChange={(length) => setSize({ length })}
-            onDone={endMerge}
           />
           <Field
             label="Target width"
@@ -111,7 +115,6 @@ export function Setup() {
             value={target.width}
             limits={LIMITS.targetSide}
             onChange={(width) => setSize({ width })}
-            onDone={endMerge}
           />
           <Field
             label="Target height"
@@ -120,7 +123,6 @@ export function Setup() {
             value={target.height}
             limits={LIMITS.targetSide}
             onChange={(height) => setSize({ height })}
-            onDone={endMerge}
           />
           <Field
             label="Target speed"
@@ -129,7 +131,6 @@ export function Setup() {
             value={target.speed}
             limits={LIMITS.speed}
             onChange={(speed) => set('target', { speed })}
-            onDone={endMerge}
           />
           <Field
             label="Site width"
@@ -137,7 +138,6 @@ export function Setup() {
             value={site.width}
             limits={LIMITS.siteWidth}
             onChange={(width) => setSite({ width })}
-            onDone={endMerge}
           />
           <Field
             label="Site depth"
@@ -145,27 +145,9 @@ export function Setup() {
             value={site.depth}
             limits={LIMITS.siteDepth}
             onChange={(depth) => setSite({ depth })}
-            onDone={endMerge}
           />
         </div>
       </details>
     </section>
   );
-}
-
-/** Keeps everything on the site when it gets smaller. */
-export function fitToSite(project: Project): Project {
-  const { width, depth } = project.site;
-  const inside = <T extends { x: number; y: number }>(item: T): T => ({
-    ...item,
-    x: Math.min(item.x, width),
-    y: Math.min(item.y, depth),
-  });
-  return {
-    ...project,
-    cameras: project.cameras.map(inside),
-    blocks: project.blocks.map(inside),
-    zones: project.zones.map(inside),
-    probe: inside(project.probe),
-  };
 }

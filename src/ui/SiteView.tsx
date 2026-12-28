@@ -5,10 +5,12 @@ import type { PlannerResults } from '../workers/usePlannerResults';
 
 interface Props {
   coverage: PlannerResults['coverage'];
+  /** True when the sample target faces along the site instead of across it. */
+  turned: boolean;
   onScene: (scene: SiteScene | null) => void;
 }
 
-export function SiteView({ coverage, onScene }: Props) {
+export function SiteView({ coverage, turned, onScene }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<SiteScene | null>(null);
   const [failed, setFailed] = useState(false);
@@ -40,7 +42,10 @@ export function SiteView({ coverage, onScene }: Props) {
     };
   }, [onScene]);
 
-  useEffect(() => scene?.setProject(project, selection), [scene, project, selection]);
+  useEffect(
+    () => scene?.setProject(project, selection, turned),
+    [scene, project, selection, turned],
+  );
   useEffect(() => {
     if (coverage) scene?.setCoverage(coverage.value, coverage.project.site);
   }, [scene, coverage]);

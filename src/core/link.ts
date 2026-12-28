@@ -1,4 +1,4 @@
-import { parseProjectText, ProjectError } from './schema';
+import { parseProject, ProjectError } from './schema';
 import type { Project } from './types';
 
 const PREFIX = '#p=';
@@ -17,14 +17,15 @@ export function fromLinkHash(hash: string): Project | null {
   if (!hash.startsWith(PREFIX)) return null;
   const code = hash.slice(PREFIX.length);
   if (code.length > MAX_LENGTH) throw new ProjectError('This link is too long to open.');
-  let source: string;
+  let data: unknown;
   try {
     const binary = atob(code.replaceAll('-', '+').replaceAll('_', '/'));
-    source = new TextDecoder('utf-8', { fatal: true }).decode(
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(
       Uint8Array.from(binary, (char) => char.charCodeAt(0)),
     );
+    data = JSON.parse(source);
   } catch {
     throw new ProjectError('This link is incomplete. Ask for it again and copy all of it.');
   }
-  return parseProjectText(source);
+  return parseProject(data);
 }

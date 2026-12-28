@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { computeCoverage } from '../core/coverage';
+import { measureProbe } from '../core/measure';
 import { usePlanner } from '../state/store';
 import type { SiteScene } from '../view/SiteScene';
 import { usePlannerResults } from '../workers/usePlannerResults';
 import { Items } from './Items';
 import { ModelView } from './ModelView';
-import { Report } from './Report';
+import { Report, type ReportProps } from './Report';
 import { Setup } from './Setup';
 import { SiteView } from './SiteView';
 import { Suggestions } from './Suggestions';
@@ -48,25 +50,43 @@ export function App() {
   const { add, undo, redo, setFromAbove, notify } = usePlanner.getState();
   const { coverage, suggestions, failed } = usePlannerResults(project, cameraId);
   const [scene, setScene] = useState<SiteScene | null>(null);
-  const [picture, setPicture] = useState<string | null>(null);
+  const [report, setReport] = useState<ReportProps | null>(null);
   const onScene = useCallback((next: SiteScene | null) => setScene(next), []);
   useShortcuts();
 
-  const print = () => {
-    flushSync(() => setPicture(scene?.snapshot() ?? null));
-    window.print();
-  };
+  const found = useMemo(() => measureProbe(project, cameraId), [project, cameraId]);
+
+  // Runs for the button and for the browser's own print command.
+  useEffect(() => {
+    const prepare = () => {
+      const fresh = coverage?.project === project ? coverage.value : computeCoverage(project);
+      scene?.setCoverage(fresh, project.site);
+      const picture = scene?.snapshot() ?? null;
+      flushSync(() => setReport({ project, coverage: fresh, picture }));
+    };
+    addEventListener('beforeprint', prepare);
+    return () => removeEventListener('beforeprint', prepare);
+  }, [scene, project, coverage]);
 
   return (
     <>
       <div className="app">
-        <TopBar onPrint={print} />
+        <TopBar onPrint={() => window.print()} />
         {notice && (
           <div
             className={`notice ${notice.tone}`}
             role={notice.tone === 'error' ? 'alert' : 'status'}
           >
             <p>{notice.text}</p>
+            {notice.link && (
+              <input
+                type="text"
+                readOnly
+                aria-label="Link to this plan"
+                value={notice.link}
+                onFocus={(event) => event.target.select()}
+              />
+            )}
             <button type="button" onClick={() => notify(null)}>
               Close
             </button>
@@ -87,7 +107,7 @@ export function App() {
                 <li className="unseen">Too small or hidden</li>
               </ul>
             </div>
-            <SiteView coverage={coverage} onScene={onScene} />
+            <SiteView coverage={coverage} turned={found?.turned ?? false} onScene={onScene} />
             <div className="tools">
               <button type="button" onClick={() => add('camera')}>
                 Add camera
@@ -117,7 +137,7 @@ export function App() {
             </div>
           </main>
           <aside aria-label="Details and settings">
-            <ModelView scene={scene} />
+            <ModelView scene={scene} found={found} />
             <Suggestions list={suggestions} />
             <Items />
             <Setup />
@@ -128,7 +148,7 @@ export function App() {
           </aside>
         </div>
       </div>
-      <Report project={project} coverage={coverage?.value ?? null} picture={picture} />
+      {report && <Report {...report} />}
     </>
   );
 }

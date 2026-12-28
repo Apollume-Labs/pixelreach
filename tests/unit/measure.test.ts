@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createViewer, measure, measureBest } from '../../src/core/measure';
+import { createViewer, measure, measureBest, measureProbe } from '../../src/core/measure';
 import type { Project } from '../../src/core/types';
 import { block, camera, project } from './helpers';
 
@@ -44,6 +44,15 @@ describe('measure', () => {
     const found = look(project({ target }));
     // Seen from the front it is 1 m wide with its nose 7 m away.
     expect(found.box!.right - found.box!.left).toBeCloseTo(500 / 7);
+    expect(found.turned).toBe(false);
+  });
+
+  it('measures a truck that reaches behind the camera', () => {
+    const target = { kind: 'truck' as const, length: 12, width: 2.5, height: 3.8, speed: 4 };
+    const eye = camera({ height: 5, tilt: 20, pixelsWide: 3840, pixelsHigh: 2160 });
+    const found = look(project({ target, cameras: [eye] }), { x: 5, y: 10 });
+    expect(found.verdict).not.toBe('outside');
+    expect(found.box!.bottom).toBe(2160);
   });
 
   it('works out motion blur and the shutter that avoids it', () => {
@@ -68,6 +77,12 @@ describe('measureBest', () => {
     expect(
       measureBest(project({ cameras: [wrongWay, camera(), near] }), { x: 12, y: 10 })!.camera.id,
     ).toBe('near');
+  });
+
+  it('uses the chosen camera, or the best one without a choice', () => {
+    const cameras = [camera({ id: 'far' }), camera({ id: 'near', x: 6 })];
+    expect(measureProbe(project({ cameras }), 'far')!.camera.id).toBe('far');
+    expect(measureProbe(project({ cameras }), null)!.camera.id).toBe('near');
   });
 
   it('returns null without cameras', () => {

@@ -4,8 +4,8 @@ import type { Camera } from '../core/types';
 import { LAYER, toScene } from './objects';
 
 const SKY = new Color('#c3ced6');
-/** The largest picture that is drawn, in pixels along one side. */
-const MAX_SIDE = 1600;
+/** The largest recorded picture that is drawn, in pixels along one side. */
+const MAX_SIDE = 2560;
 
 export interface FramePicture {
   /** The region as the camera records it. */
@@ -14,44 +14,63 @@ export interface FramePicture {
   model: ImageData;
 }
 
-/** Averages every block of factor by factor pixels into one. */
-export function shrink(source: ImageData, factor: number): ImageData {
-  const width = source.width / factor;
-  const height = source.height / factor;
-  const result = new ImageData(width, height);
-  const area = factor * factor;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      for (let sy = y * factor; sy < (y + 1) * factor; sy++) {
-        for (let sx = x * factor; sx < (x + 1) * factor; sx++) {
-          const i = (sy * source.width + sx) * 4;
-          r += source.data[i]!;
-          g += source.data[i + 1]!;
-          b += source.data[i + 2]!;
-        }
+/** Shrinks a picture by averaging all the area that falls into each new pixel. */
+export function shrink(source: ImageData, width: number, height: number): ImageData {
+  const weights = (from: number, to: number) =>
+    Array.from({ length: to }, (_, i) => {
+      const start = (i * from) / to;
+      const end = ((i + 1) * from) / to;
+      const parts: [index: number, weight: number][] = [];
+      for (let s = Math.floor(start); s < Math.min(from, Math.ceil(end - 1e-9)); s++) {
+        parts.push([s, (Math.min(end, s + 1) - Math.max(start, s)) / (end - start)]);
       }
-      const o = (y * width + x) * 4;
-      result.data[o] = r / area;
-      result.data[o + 1] = g / area;
-      result.data[o + 2] = b / area;
-      result.data[o + 3] = 255;
-    }
+      return parts;
+    });
+  const columns = weights(source.width, width);
+  const rows = weights(source.height, height);
+  // First across, then down.
+  const narrow = new Float32Array(width * source.height * 3);
+  for (let y = 0; y < source.height; y++) {
+    columns.forEach((parts, x) => {
+      const out = (y * width + x) * 3;
+      for (const [s, weight] of parts) {
+        const i = (y * source.width + s) * 4;
+        for (let c = 0; c < 3; c++) narrow[out + c]! += source.data[i + c]! * weight;
+      }
+    });
   }
+  const result = new ImageData(width, height);
+  rows.forEach((parts, y) => {
+    for (let x = 0; x < width; x++) {
+      const out = (y * width + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (const [s, weight] of parts) sum += narrow[(s * width + x) * 3 + c]! * weight;
+        result.data[out + c] = sum;
+      }
+      result.data[out + 3] = 255;
+    }
+  });
   return result;
 }
 
-/** Sizes for a region: model pixels, and how many drawn pixels are averaged into each. */
-export function pictureSize(region: Rect, scale: number) {
-  const width = Math.max(1, Math.round((region.right - region.left) * scale));
-  const height = Math.max(1, Math.round((region.bottom - region.top) * scale));
-  const factor = Math.max(
-    1,
-    Math.min(Math.round(1 / scale), Math.floor(MAX_SIDE / Math.max(width, height))),
-  );
-  return { width, height, factor };
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/** Pixels in the recorded picture, at most MAX_SIDE, and in the one that the model gets. */
+export function pictureSizes(region: Rect, scale: number): { camera: Size; model: Size } {
+  const wide = region.right - region.left;
+  const high = region.bottom - region.top;
+  const at = (factor: number): Size => ({
+    width: Math.max(1, Math.round(wide * factor)),
+    height: Math.max(1, Math.round(high * factor)),
+  });
+  return {
+    camera: at(Math.max(scale, Math.min(1, MAX_SIDE / Math.max(wide, high)))),
+    model: at(scale),
+  };
 }
 
 /** Draws the site through one of its cameras. */
@@ -67,7 +86,7 @@ export class FrameCamera {
   }
 
   draw(scene: Scene, camera: Camera, region: Rect, scale: number): FramePicture {
-    const { width, height, factor } = pictureSize(region, scale);
+    const size = pictureSizes(region, scale);
     const lens = createLens(camera);
     const eye = this.#eye;
     eye.fov = verticalFov(camera);
@@ -86,16 +105,16 @@ export class FrameCamera {
 
     const before = scene.background;
     scene.background = SKY;
-    this.#renderer.setSize(width * factor, height * factor, false);
+    this.#renderer.setSize(size.camera.width, size.camera.height, false);
     this.#renderer.render(scene, eye);
     scene.background = before;
 
-    this.#copy.width = width * factor;
-    this.#copy.height = height * factor;
+    this.#copy.width = size.camera.width;
+    this.#copy.height = size.camera.height;
     const context = this.#copy.getContext('2d', { willReadFrequently: true })!;
     context.drawImage(this.#renderer.domElement, 0, 0);
     const picture = context.getImageData(0, 0, this.#copy.width, this.#copy.height);
-    return { camera: picture, model: shrink(picture, factor) };
+    return { camera: picture, model: shrink(picture, size.model.width, size.model.height) };
   }
 
   destroy(): void {

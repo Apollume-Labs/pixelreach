@@ -53,10 +53,10 @@ export function TopBar({ onPrint }: { onPrint: () => void }) {
       await navigator.clipboard.writeText(link);
       notify({ tone: 'info', text: 'Link copied. The whole plan is inside the link.' });
     } catch {
-      history.replaceState(null, '', link);
       notify({
         tone: 'info',
-        text: 'Your browser blocked copying. Copy the address from the address bar instead.',
+        text: 'Your browser blocked copying. Copy the link from this box.',
+        link,
       });
     }
   };

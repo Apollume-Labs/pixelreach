@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { covers, toSolid } from '../core/blocking';
+
 import { LIMITS } from '../core/schema';
-import type { Block, Camera, Zone } from '../core/types';
-import { type ItemKind, usePlanner } from '../state/store';
+import type { Block, Camera, Point, Zone } from '../core/types';
+import { TARGET_NAMES } from '../core/targets';
+import { type ItemKind, type Selection, usePlanner } from '../state/store';
 import { Field } from './Field';
 
 const RESOLUTIONS = [
@@ -37,29 +38,31 @@ function Name({ kind, item }: { kind: ItemKind; item: { id: string; name: string
   );
 }
 
-function Position({ kind, item }: { kind: ItemKind; item: { id: string; x: number; y: number } }) {
+function Position({ target, at }: { target: NonNullable<Selection>; at: Point }) {
   const site = usePlanner((s) => s.project.site);
-  const updateItem = usePlanner((s) => s.updateItem);
+  const move = usePlanner((s) => s.move);
   const endMerge = usePlanner((s) => s.endMerge);
+  const to = (point: Point) => {
+    move(target, point);
+    endMerge();
+  };
   return (
     <>
       <Field
         label="Across"
         unit="m"
         step={0.1}
-        value={item.x}
+        value={at.x}
         limits={[0, site.width]}
-        onChange={(x) => updateItem(kind, item.id, { x })}
-        onDone={endMerge}
+        onChange={(x) => to({ x, y: at.y })}
       />
       <Field
         label="Along"
         unit="m"
         step={0.1}
-        value={item.y}
+        value={at.y}
         limits={[0, site.depth]}
-        onChange={(y) => updateItem(kind, item.id, { y })}
-        onDone={endMerge}
+        onChange={(y) => to({ x: at.x, y })}
       />
     </>
   );
@@ -68,28 +71,23 @@ function Position({ kind, item }: { kind: ItemKind; item: { id: string; x: numbe
 function CameraFields({ camera }: { camera: Camera }) {
   const updateItem = usePlanner((s) => s.updateItem);
   const endMerge = usePlanner((s) => s.endMerge);
-  const blocks = usePlanner((s) => s.project.blocks);
-  const set = (patch: Partial<Camera>) => updateItem('camera', camera.id, patch);
-  const inside = blocks.find((b) => camera.height < b.height && covers(toSolid(b), camera));
+
+  const set = (patch: Partial<Camera>, live = false) =>
+    updateItem('camera', camera.id, patch, live);
   const speed = Math.round(1 / camera.exposure);
   const known = RESOLUTIONS.some(
     (r) => r.pixelsWide === camera.pixelsWide && r.pixelsHigh === camera.pixelsHigh,
   );
   return (
     <>
-      {inside && (
-        <p className="warning" role="status">
-          {camera.name} is inside {inside.name}, so it sees nothing. Move it out.
-        </p>
-      )}
       <div className="fields">
         <Field
           label="Direction"
           unit="°"
           value={camera.pan}
           limits={[0, 360]}
-          slider={[0, 360]}
-          onChange={(pan) => set({ pan: pan % 360 })}
+          slider={[0, 359]}
+          onChange={(pan, live) => set({ pan: pan % 360 }, live)}
           onDone={endMerge}
         />
         <Field
@@ -98,7 +96,7 @@ function CameraFields({ camera }: { camera: Camera }) {
           value={camera.tilt}
           limits={LIMITS.tilt}
           slider={LIMITS.tilt}
-          onChange={(tilt) => set({ tilt })}
+          onChange={(tilt, live) => set({ tilt }, live)}
           onDone={endMerge}
         />
         <Field
@@ -107,7 +105,7 @@ function CameraFields({ camera }: { camera: Camera }) {
           value={camera.fov}
           limits={LIMITS.fov}
           slider={[10, 120]}
-          onChange={(fov) => set({ fov })}
+          onChange={(fov, live) => set({ fov }, live)}
           onDone={endMerge}
         />
         <Field
@@ -117,10 +115,10 @@ function CameraFields({ camera }: { camera: Camera }) {
           value={camera.height}
           limits={LIMITS.cameraHeight}
           slider={[1, 12]}
-          onChange={(height) => set({ height })}
+          onChange={(height, live) => set({ height }, live)}
           onDone={endMerge}
         />
-        <Position kind="camera" item={camera} />
+        <Position target={{ kind: 'camera', id: camera.id }} at={camera} />
         <label className="select">
           <span>Resolution</span>
           <select
@@ -168,7 +166,7 @@ function BlockFields({ block }: { block: Block }) {
   const set = (patch: Partial<Block>) => updateItem('block', block.id, patch);
   return (
     <div className="fields">
-      <Position kind="block" item={block} />
+      <Position target={{ kind: 'block', id: block.id }} at={block} />
       {(['width', 'depth'] as const).map((side) => (
         <Field
           key={side}
@@ -207,7 +205,7 @@ function ZoneFields({ zone }: { zone: Zone }) {
   const endMerge = usePlanner((s) => s.endMerge);
   return (
     <div className="fields">
-      <Position kind="zone" item={zone} />
+      <Position target={{ kind: 'zone', id: zone.id }} at={zone} />
       {(['width', 'depth'] as const).map((side) => (
         <Field
           key={side}
@@ -272,12 +270,31 @@ export function Items() {
       {list('camera', 'Cameras', project.cameras)}
       {list('block', 'Blocks', project.blocks)}
       {list('zone', 'Areas that count', project.zones)}
+      <div className="item-list">
+        <h3>Sample</h3>
+        <div>
+          <button
+            type="button"
+            aria-pressed={selection?.kind === 'probe'}
+            onClick={() => select({ kind: 'probe' })}
+          >
+            Sample {TARGET_NAMES[project.target.kind].one}
+          </button>
+        </div>
+      </div>
+      {selection?.kind === 'probe' && (
+        <div className="editor">
+          <div className="fields">
+            <Position target={selection} at={project.probe} />
+          </div>
+        </div>
+      )}
       {item && selection && (
         <div className="editor" ref={editor}>
           <Name kind={selection.kind} item={item} />
-          {camera && <CameraFields camera={camera} />}
-          {block && <BlockFields block={block} />}
-          {zone && <ZoneFields zone={zone} />}
+          {camera && <CameraFields key={camera.id} camera={camera} />}
+          {block && <BlockFields key={block.id} block={block} />}
+          {zone && <ZoneFields key={zone.id} zone={zone} />}
           <button type="button" className="remove" onClick={() => remove(selection.kind, item.id)}>
             Remove {item.name}
           </button>

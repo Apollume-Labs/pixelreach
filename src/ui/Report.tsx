@@ -3,26 +3,24 @@ import { TARGET_NAMES } from '../core/targets';
 import type { Project } from '../core/types';
 import { headline, percent, shutter, trim } from './wording';
 
-interface Props {
+export interface ReportProps {
   project: Project;
-  coverage: Coverage | null;
+  coverage: Coverage;
   picture: string | null;
 }
 
 /** Shown on paper only. */
-export function Report({ project, coverage, picture }: Props) {
+export function Report({ project, coverage, picture }: ReportProps) {
   const { model, rules, target, site } = project;
   return (
     <article className="report" aria-hidden="true">
       <h1>{project.name}</h1>
       <p className="report-finding">{headline(project, coverage)}</p>
       {picture && <img src={picture} alt="" />}
-      {coverage && (
-        <p>
-          Large enough: {percent(coverage.good)}. Small, often missed: {percent(coverage.small)}.
-          The site is {trim(site.width)} × {trim(site.depth)} m.
-        </p>
-      )}
+      <p>
+        Large enough: {percent(coverage.good)}. Small, often missed: {percent(coverage.small)}. The
+        site is {trim(site.width)} × {trim(site.depth)} m.
+      </p>
       <table>
         <thead>
           <tr>

@@ -4,6 +4,7 @@ import {
   CapsuleGeometry,
   Color,
   CylinderGeometry,
+  DoubleSide,
   EdgesGeometry,
   Float32BufferAttribute,
   Group,
@@ -16,6 +17,7 @@ import {
   MeshLambertMaterial,
   type Object3D,
   SphereGeometry,
+  type Texture,
   Vector3,
 } from 'three';
 import { createLens, verticalFov } from '../core/optics';
@@ -56,7 +58,10 @@ const onLayer = <T extends Object3D>(object: T, layer: number): T => {
 export function createBlock(block: Block, selected: boolean): Group {
   const group = new Group();
   const geometry = new BoxGeometry(block.width, block.height, block.depth);
-  group.add(solid(geometry, paint(COLORS.block)));
+  const material = paint(COLORS.block);
+  // A camera that ends up inside a block should see its walls, not look through them.
+  material.side = DoubleSide;
+  group.add(solid(geometry, material));
   const edges = new LineSegments(
     new EdgesGeometry(geometry),
     new LineBasicMaterial({ color: selected ? COLORS.signal : '#aab0b6' }),
@@ -237,7 +242,10 @@ export function dispose(object: Object3D): void {
     if (child instanceof Mesh || child instanceof LineSegments || child instanceof LineLoop) {
       (child.geometry as BufferGeometry).dispose();
       const materials = ([] as Material[]).concat(child.material as Material | Material[]);
-      for (const material of materials) material.dispose();
+      for (const material of materials) {
+        if ('map' in material) (material.map as Texture | null)?.dispose();
+        material.dispose();
+      }
     }
   });
 }

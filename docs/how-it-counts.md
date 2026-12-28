@@ -20,7 +20,7 @@ y = H / 2 − f · u / d
 ```
 
 The object is a box with a length, width and height. All eight corners are projected. The box around
-them, cut to the frame, is what a detector would draw.
+them, cut to the frame, is roughly what a detector would draw.
 
 **Object size** is the square root of that box's area. One number then works for people, who are tall,
 and for cars, which are wide.
@@ -42,8 +42,8 @@ is always passed as well, so that large objects are still found. That is why 3 �
 
 ## 3. In view
 
-Nine points on the side that faces the camera are checked: three heights, at 10, 50 and 90%, and three
-positions across. A point is in view when it is inside the frame and no block is on the line from the
+Nine points are checked on an upright plane through the middle of the object, square to the view:
+three heights, at 10, 50 and 90%, and three positions across. A point is in view when it is inside the frame and no block is on the line from the
 lens to the point.
 
 ## 4. The verdict
@@ -62,19 +62,25 @@ a law. COCO measures the area of the object's outline, which is less than its bo
 little generous. If you know the size at which your own model starts to miss objects, use that.
 
 An object that is longer than it is wide is tried in two directions, along the site and across it. The
-worse one counts.
+worse one counts, and the sample in the 3D view turns to show it.
 
 ## 5. The site
 
-The ground is split into cells of 0.25 to 10 m, at most about 7,000. The object is placed in the middle
-of each cell and every camera is asked. The best answer counts. Ground under blocks is left out. When
-areas are marked, only the ground inside them counts.
+The ground is split into cells of up to 10 m, about 7,000 at most. When areas are marked, only the
+ground inside them counts, each area gets its own cells, and small areas get at least 48 where the
+smallest cell of 0.25 m allows it. The object is placed in the middle of each cell and every camera
+is asked. The best answer counts. Ground under blocks is left out.
 
 ## 6. Suggestions
 
 Each suggestion changes one thing. For every kind of change a list of options is tried on a coarse
-grid. The best option of each kind is measured again on the full grid, so the percentage you see is
-the one you get. New cameras are tried on the edge of the site and on blocks that are tall enough.
+grid. The best three of each kind are measured again on the full grid, so the percentage you see is
+the one you get. This finds good options, not always the best possible one.
+
+- Lens, height and aim are tried for the selected camera, or for the first one.
+- For the model input, only the next larger size is tried.
+- New cameras are tried on the edge of the site and on the first six blocks that are tall enough, with
+  the lens and height of the selected camera.
 
 "Work for the model" is the number of input pixels for one frame of every camera, compared with now.
 Real speed also depends on the model and the hardware.
