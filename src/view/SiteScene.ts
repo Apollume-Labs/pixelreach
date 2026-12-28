@@ -1,15 +1,9 @@
 import {
-  DirectionalLight,
-  Group,
-  HemisphereLight,
   Mesh,
-  MeshLambertMaterial,
   PCFShadowMap,
   PerspectiveCamera,
   Plane,
-  PlaneGeometry,
   Raycaster,
-  Scene,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -18,23 +12,22 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Coverage } from '../core/coverage';
 import type { Point, Project } from '../core/types';
 import type { Selection } from '../state/store';
-import { createHeatmap } from './heatmap';
-import {
-  COLORS,
-  createBlock,
-  createCamera,
-  createGrid,
-  createTarget,
-  createZone,
-  dispose,
-  LAYER,
-  toScene,
-} from './objects';
+import type { Size } from './FrameCamera';
+import { MAP } from './looks';
+import { LAYER } from './objects';
+import { SiteModel } from './SiteModel';
+import { toScene } from './solids';
 
 export interface SceneEvents {
   onSelect: (selection: Selection) => void;
   onMove: (target: NonNullable<Selection>, to: Point) => void;
   onMoveEnd: () => void;
+}
+
+/** A page element that stands at a place on the site. */
+export interface SiteLabel {
+  element: HTMLElement;
+  at: Point & { z: number };
 }
 
 interface Drag {
@@ -53,22 +46,16 @@ const EYE_FOV_ABOVE = 5;
 /** Share of the picture that the site fills. The rest leaves room for cameras on its edge. */
 const FILL = 0.9;
 
-/** The 3D model of the site. It draws only when something has changed. */
+/** The 3D view of the site that a person can turn and edit. It draws only after a change. */
 export class SiteScene {
-  readonly scene = new Scene();
   readonly #renderer: WebGLRenderer;
   readonly #eye = new PerspectiveCamera(EYE_FOV, 1, 0.5, 3000);
   readonly #controls: OrbitControls;
   readonly #events: SceneEvents;
   readonly #container: HTMLElement;
   readonly #resize: ResizeObserver;
-  readonly #items = new Group();
-  readonly #sun = new DirectionalLight('#ffffff', 2.1);
-  readonly #heat = new Group();
-  #ground: Mesh | null = null;
-  #fixed = new Group();
-  #size = { width: 0, depth: 0 };
-  #top = 1;
+  readonly #model = new SiteModel(MAP);
+  #labels: readonly SiteLabel[] = [];
   #fromAbove = false;
   #movedByPerson = false;
   #frame = 0;
@@ -87,10 +74,6 @@ export class SiteScene {
     container.append(canvas);
 
     this.#eye.layers.enable(LAYER.marks);
-    this.scene.add(new HemisphereLight('#ffffff', '#b9bec6', 2.1));
-    this.#sun.castShadow = true;
-    this.#sun.shadow.mapSize.set(2048, 2048);
-    this.scene.add(this.#sun, this.#sun.target, this.#fixed, this.#heat, this.#items);
 
     // Listen before the controls do, so that dragging an object can switch them off.
     canvas.addEventListener('pointerdown', this.#onDown);
@@ -111,9 +94,7 @@ export class SiteScene {
     cancelAnimationFrame(this.#frame);
     this.#resize.disconnect();
     this.#controls.dispose();
-    dispose(this.#items);
-    dispose(this.#fixed);
-    dispose(this.#heat);
+    this.#model.destroy();
     this.#renderer.dispose();
     this.#renderer.domElement.remove();
   }
@@ -125,61 +106,24 @@ export class SiteScene {
     });
   };
 
-  /** The sample target is drawn in the direction in which it was measured. */
   setProject(project: Project, selection: Selection, turned: boolean): void {
-    const { width, depth } = project.site;
-    if (width !== this.#size.width || depth !== this.#size.depth) {
-      this.#size = { width, depth };
-      this.#buildGround();
-      this.#movedByPerson = false;
-    }
-    this.#top = Math.max(
-      2,
-      ...project.blocks.map((b) => b.height),
-      ...project.cameras.map((c) => c.height),
-    );
-
-    for (const child of [...this.#items.children]) dispose(child);
-    const reach = Math.min(6, Math.max(1.2, Math.hypot(width, depth) * 0.1));
-    const isSelected = (kind: string, id: string) =>
-      selection?.kind === kind && 'id' in selection && selection.id === id;
-    const add = (object: Group, target: NonNullable<Selection>) => {
-      object.userData.target = target;
-      this.#items.add(object);
-    };
-    for (const block of project.blocks) {
-      add(createBlock(block, isSelected('block', block.id)), { kind: 'block', id: block.id });
-    }
-    for (const zone of project.zones) {
-      add(createZone(zone, isSelected('zone', zone.id)), { kind: 'zone', id: zone.id });
-    }
-    for (const camera of project.cameras) {
-      add(createCamera(camera, isSelected('camera', camera.id), reach), {
-        kind: 'camera',
-        id: camera.id,
-      });
-    }
-    const probe = createTarget(project.target);
-    probe.position.copy(toScene(project.probe.x, project.probe.y, 0));
-    if (turned) probe.rotation.y = Math.PI / 2;
-    add(probe, { kind: 'probe' });
+    const before = this.#model.size;
+    this.#model.setProject(project, selection, turned);
+    const { width, depth } = this.#model.size;
+    if (width !== before.width || depth !== before.depth) this.#movedByPerson = false;
     if (!this.#movedByPerson) this.#fit();
     this.requestDraw();
   }
 
   setCoverage(coverage: Coverage, site: Project['site']): void {
-    if (site.width !== this.#size.width || site.depth !== this.#size.depth) return;
-    this.#clearHeat();
-    for (const patch of coverage.patches) {
-      const mesh = createHeatmap(patch);
-      mesh.layers.set(LAYER.marks);
-      this.#heat.add(mesh);
-    }
+    this.#model.setCoverage(coverage, site);
     this.requestDraw();
   }
 
-  #clearHeat(): void {
-    for (const child of [...this.#heat.children]) dispose(child);
+  /** Keeps page elements at places on the site while the view moves. */
+  setLabels(labels: readonly SiteLabel[]): void {
+    this.#labels = labels;
+    this.requestDraw();
   }
 
   setFromAbove(fromAbove: boolean): void {
@@ -195,67 +139,66 @@ export class SiteScene {
     this.requestDraw();
   }
 
-  /** A picture of the current view, for the report. */
-  snapshot(): string {
-    this.#draw();
-    return this.#renderer.domElement.toDataURL('image/png');
+  /** A picture of another model of the same site from the usual place, for the report. */
+  picture(model: SiteModel, { width, height }: Size): string {
+    const { fov, aspect } = this.#eye;
+    const position = this.#eye.position.clone();
+    const target = this.#controls.target.clone();
+    const { minDistance, maxDistance } = this.#controls;
+    const ratio = this.#renderer.getPixelRatio();
+    this.#renderer.setPixelRatio(1);
+    this.#renderer.setSize(width, height, false);
+    this.#eye.aspect = width / height;
+    this.#fit(false);
+    this.#render(model);
+    const picture = this.#renderer.domElement.toDataURL('image/png');
+
+    this.#eye.fov = fov;
+    this.#eye.aspect = aspect;
+    this.#eye.position.copy(position);
+    this.#controls.target.copy(target);
+    this.#controls.minDistance = minDistance;
+    this.#controls.maxDistance = maxDistance;
+    this.#controls.update();
+    this.#renderer.setPixelRatio(ratio);
+    this.#onResize();
+    return picture;
   }
 
   #draw(): void {
     // Before the first project there is no distance yet, and a near plane of 0 breaks the lens.
-    if (this.#size.width === 0) return;
+    if (this.#model.size.width === 0) return;
+    this.#render(this.#model);
+    this.#placeLabels();
+  }
+
+  #render(model: SiteModel): void {
     // Near and far follow the distance, or flat layers flicker on large sites.
     const distance = this.#controls.getDistance();
     this.#eye.near = distance * 0.02;
     this.#eye.far = distance * 10 + 1000;
     this.#eye.updateProjectionMatrix();
-    this.scene.background = null;
-    this.#renderer.render(this.scene, this.#eye);
+    this.#renderer.render(model.scene, this.#eye);
   }
 
-  #buildGround(): void {
-    for (const child of [...this.#fixed.children]) dispose(child);
-    this.#clearHeat();
-    const { width, depth } = this.#size;
-    const middle = toScene(width / 2, depth / 2, 0);
-    const flat = <T extends Mesh>(mesh: T, height: number, layer: number): T => {
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(middle.x, height, middle.z);
-      mesh.layers.set(layer);
-      return mesh;
-    };
-    this.#ground = flat(
-      new Mesh(new PlaneGeometry(width, depth), new MeshLambertMaterial({ color: COLORS.ground })),
-      0,
-      LAYER.world,
-    );
-    this.#ground.receiveShadow = true;
-    const surroundings = flat(
-      new Mesh(new PlaneGeometry(4000, 4000), new MeshLambertMaterial({ color: '#bcc0c3' })),
-      -0.05,
-      LAYER.cameraOnly,
-    );
-    this.#fixed.add(this.#ground, surroundings, createGrid(width, depth));
-
-    const span = Math.hypot(width, depth) / 2 + 5;
-    this.#sun.target.position.copy(middle);
-    this.#sun.position.copy(middle).add(new Vector3(-0.55, 1.2, 0.45).multiplyScalar(span * 1.6));
-    const { camera } = this.#sun.shadow;
-    camera.left = camera.bottom = -span;
-    camera.right = camera.top = span;
-    camera.far = span * 5;
-    camera.updateProjectionMatrix();
-    this.#sun.shadow.normalBias = span * 0.002;
+  #placeLabels(): void {
+    const { clientWidth, clientHeight } = this.#container;
+    for (const { element, at } of this.#labels) {
+      const seen = toScene(at.x, at.y, at.z).project(this.#eye);
+      element.style.visibility = Math.abs(seen.z) < 1 ? 'visible' : 'hidden';
+      element.style.left = `${((seen.x + 1) / 2) * clientWidth}px`;
+      element.style.top = `${((1 - seen.y) / 2) * clientHeight}px`;
+    }
   }
 
   /** Moves the eye back until every corner of the site is in the picture. */
-  #fit(): void {
-    const { width, depth } = this.#size;
+  #fit(fromAbove = this.#fromAbove): void {
+    const { width, depth } = this.#model.size;
     if (width === 0 || this.#eye.aspect <= 0) return;
     const middle = toScene(width / 2, depth / 2, 0);
-    const from = this.#fromAbove ? VIEW_FROM_ABOVE : VIEW_FROM;
-    const top = this.#fromAbove ? 0 : this.#top;
-    this.#eye.fov = this.#fromAbove ? EYE_FOV_ABOVE : EYE_FOV;
+    const from = fromAbove ? VIEW_FROM_ABOVE : VIEW_FROM;
+    const top = fromAbove ? 0 : this.#model.top;
+    this.#eye.fov = fromAbove ? EYE_FOV_ABOVE : EYE_FOV;
     this.#eye.updateProjectionMatrix();
     const corners = [0, width].flatMap((x) =>
       [0, depth].flatMap((y) => [0, top].map((z) => toScene(x, y, z))),
@@ -307,7 +250,7 @@ export class SiteScene {
   }
 
   #targetAt(ray: Raycaster): { target: NonNullable<Selection>; point: Vector3 } | null {
-    for (const hit of ray.intersectObjects(this.#items.children, true)) {
+    for (const hit of ray.intersectObjects(this.#model.items, true)) {
       // Lines are too thin to aim at, except the outline of an area.
       const target = hit.object.parent && findTarget(hit.object);
       if (!target) continue;
@@ -364,7 +307,7 @@ export class SiteScene {
 
   /** Where an item's x and y are in the scene, at any height. */
   #positionOf(target: NonNullable<Selection>): Vector3 {
-    const object = this.#items.children.find((child) => {
+    const object = this.#model.items.find((child) => {
       const other = child.userData.target as NonNullable<Selection>;
       return (
         other.kind === target.kind &&

@@ -1,7 +1,9 @@
-import { Color, PerspectiveCamera, type Scene, WebGLRenderer } from 'three';
+import { Color, PerspectiveCamera, WebGLRenderer } from 'three';
 import { createLens, type Rect, verticalFov } from '../core/optics';
-import type { Camera } from '../core/types';
-import { LAYER, toScene } from './objects';
+import type { Camera, Project } from '../core/types';
+import { DAYLIGHT } from './looks';
+import { SiteModel } from './SiteModel';
+import { toScene } from './solids';
 
 const SKY = new Color('#c3ced6');
 /** The largest recorded picture that is drawn, in pixels along one side. */
@@ -73,19 +75,24 @@ export function pictureSizes(region: Rect, scale: number): { camera: Size; model
   };
 }
 
-/** Draws the site through one of its cameras. */
+/** Draws the site in daylight through one of its cameras. */
 export class FrameCamera {
   readonly #renderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   readonly #eye = new PerspectiveCamera(50, 1, 0.2, 3000);
+  readonly #model = new SiteModel(DAYLIGHT);
   readonly #copy = document.createElement('canvas');
 
   constructor() {
     this.#renderer.setPixelRatio(1);
     this.#renderer.shadowMap.enabled = true;
-    this.#eye.layers.enable(LAYER.cameraOnly);
+    this.#model.scene.background = SKY;
   }
 
-  draw(scene: Scene, camera: Camera, region: Rect, scale: number): FramePicture {
+  setProject(project: Project, turned: boolean): void {
+    this.#model.setProject(project, null, turned);
+  }
+
+  draw(camera: Camera, region: Rect, scale: number): FramePicture {
     const size = pictureSizes(region, scale);
     const lens = createLens(camera);
     const eye = this.#eye;
@@ -103,11 +110,8 @@ export class FrameCamera {
     eye.position.copy(toScene(...lens.position));
     eye.lookAt(eye.position.clone().add(toScene(...lens.forward)));
 
-    const before = scene.background;
-    scene.background = SKY;
     this.#renderer.setSize(size.camera.width, size.camera.height, false);
-    this.#renderer.render(scene, eye);
-    scene.background = before;
+    this.#renderer.render(this.#model.scene, eye);
 
     this.#copy.width = size.camera.width;
     this.#copy.height = size.camera.height;
@@ -118,6 +122,7 @@ export class FrameCamera {
   }
 
   destroy(): void {
+    this.#model.destroy();
     this.#renderer.dispose();
   }
 }

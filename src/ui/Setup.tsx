@@ -6,6 +6,7 @@ import type { Project, Target, TargetKind } from '../core/types';
 import { usePlanner } from '../state/store';
 import { Choice } from './Choice';
 import { Field } from './Field';
+import { percent, trim } from './wording';
 
 const INPUTS = [640, 960, 1280, 1920].map((value) => ({ value, label: String(value) }));
 const TILES = [
@@ -44,8 +45,7 @@ export function Setup() {
   const runs = camera ? modelRuns(model, camera.pixelsWide, camera.pixelsHigh).length : 1;
 
   return (
-    <section className="setup">
-      <h2>Model and target</h2>
+    <div className="setup">
       <Choice
         legend="Model input, px"
         options={withCurrent(INPUTS, model.input, String(model.input))}
@@ -85,8 +85,12 @@ export function Setup() {
           ))}
         </select>
       </label>
+      <p className="muted">
+        Seen well means at least {trim(rules.minPixels)} px at the model, with{' '}
+        {percent(rules.minShare)} of the {TARGET_NAMES[target.kind].one} in view.
+      </p>
       <details>
-        <summary>Sizes, limits and site</summary>
+        <summary>Change limits and site size</summary>
         <div className="fields">
           <Field
             label="Smallest size, px"
@@ -148,6 +152,10 @@ export function Setup() {
           />
         </div>
       </details>
-    </section>
+      <p className="muted">
+        An estimate for flat ground and a lens without distortion. It says whether the object is
+        large enough, not whether your model will find it. Nothing leaves your browser.
+      </p>
+    </div>
   );
 }

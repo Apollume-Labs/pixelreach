@@ -74,6 +74,7 @@ describe('suggest', () => {
     expect(list.length).toBeGreaterThan(0);
     for (const suggestion of list) {
       const after = applyChange(scene, suggestion.change);
+      expect(suggestion.before).toBe(now);
       expect(suggestion.good).toBeGreaterThan(now);
       expect(computeCoverage(after).good).toBe(suggestion.good);
       expect(workloadOf(after.model, after.cameras)).toBeCloseTo(

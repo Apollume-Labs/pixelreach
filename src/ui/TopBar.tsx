@@ -1,77 +1,21 @@
-import { type ChangeEvent, useRef } from 'react';
-import { toLinkHash } from '../core/link';
-import { parseProjectText, ProjectError } from '../core/schema';
 import { emptyScene, SCENES } from '../scenes';
+import type { Project } from '../core/types';
 import { usePlanner } from '../state/store';
+import { Icon } from './Icon';
+import { Logo } from './Logo';
+import { Menu } from './Menu';
+import { OpenPlan } from './OpenPlan';
+import { copyLink, saveFile } from './planFiles';
+import { trim } from './wording';
 
-const MAX_FILE_BYTES = 2_000_000;
-
-const fileName = (name: string) =>
-  `${
-    name
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, '-')
-      .replace(/^-|-$/g, '') || 'site'
-  }.pixelreach.json`;
-
-export function TopBar({ onPrint }: { onPrint: () => void }) {
+function PlanName() {
   const project = usePlanner((s) => s.project);
-  const load = usePlanner((s) => s.load);
   const edit = usePlanner((s) => s.edit);
-  const notify = usePlanner((s) => s.notify);
-  const picker = useRef<HTMLInputElement>(null);
-
-  const open = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      if (file.size > MAX_FILE_BYTES)
-        throw new ProjectError('This file is too large to be a plan.');
-      load(parseProjectText(await file.text()));
-    } catch (error) {
-      const text =
-        error instanceof ProjectError ? error.message : 'This file could not be read. Try again.';
-      notify({ tone: 'error', text });
-    }
-  };
-
-  const save = () => {
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }),
-    );
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName(project.name);
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const copyLink = async () => {
-    const link = `${location.origin}${location.pathname}${toLinkHash(project)}`;
-    try {
-      await navigator.clipboard.writeText(link);
-      notify({ tone: 'info', text: 'Link copied. The whole plan is inside the link.' });
-    } catch {
-      notify({
-        tone: 'info',
-        text: 'Your browser blocked copying. Copy the link from this box.',
-        link,
-      });
-    }
-  };
-
-  const example = (value: string) => {
-    const found = value === 'empty' ? emptyScene() : SCENES.find((s) => s.name === value);
-    if (found) load(found);
-  };
-
   return (
-    <header className="top-bar">
-      <p className="brand">Pixelreach</p>
+    <label className="text">
+      <span>Name of this plan</span>
       <input
-        className="project-name"
-        aria-label="Name of this plan"
+        type="text"
         maxLength={80}
         key={project.name}
         defaultValue={project.name}
@@ -84,40 +28,118 @@ export function TopBar({ onPrint }: { onPrint: () => void }) {
           if (event.key === 'Enter') event.currentTarget.blur();
         }}
       />
+    </label>
+  );
+}
+
+/** The plan's name with its size, and other plans to change to. */
+function PlanMenu({ onPrint }: { onPrint: () => void }) {
+  const project = usePlanner((s) => s.project);
+  const canRedo = usePlanner((s) => s.future.length > 0 && !s.trial);
+  const { load, redo } = usePlanner.getState();
+  const { width, depth } = project.site;
+  return (
+    <Menu
+      className="plan-menu"
+      label={
+        <>
+          <span className="plan-name">{project.name}</span>
+          <span className="plan-size">
+            {trim(width)} × {trim(depth)} m
+          </span>
+          <Icon name="down" />
+        </>
+      }
+    >
+      {(close) => {
+        const start = (plan: Project) => {
+          load(plan);
+          close();
+        };
+        const then = (action: () => void) => () => {
+          close();
+          action();
+        };
+        return (
+          <>
+            <PlanName />
+            <div className="menu-list narrow-only">
+              <button type="button" onClick={redo} disabled={!canRedo}>
+                Redo
+              </button>
+              <OpenPlan onOpen={close}>Open</OpenPlan>
+              <button type="button" onClick={then(() => saveFile(project))}>
+                Save
+              </button>
+              <button type="button" onClick={then(() => void copyLink(project))}>
+                Copy link
+              </button>
+              <button type="button" onClick={then(onPrint)}>
+                Print report
+              </button>
+            </div>
+            <div className="menu-list" role="group" aria-label="Start from">
+              <p aria-hidden="true">Start from</p>
+              {SCENES.map((scene) => (
+                <button key={scene.name} type="button" onClick={() => start(scene)}>
+                  {scene.name}
+                </button>
+              ))}
+              <button type="button" onClick={() => start(emptyScene())}>
+                Empty site
+              </button>
+            </div>
+          </>
+        );
+      }}
+    </Menu>
+  );
+}
+
+export function TopBar({ onPrint }: { onPrint: () => void }) {
+  const project = usePlanner((s) => s.project);
+  const canUndo = usePlanner((s) => s.past.length > 0 || s.trial !== null);
+  const canRedo = usePlanner((s) => s.future.length > 0 && !s.trial);
+  const { undo, redo } = usePlanner.getState();
+  return (
+    <header className="top-bar">
+      <a className="home" href="#" title="Start page">
+        <Logo />
+      </a>
+      <PlanMenu onPrint={onPrint} />
       <div className="actions">
-        <select
-          aria-label="Start from an example"
-          value=""
-          onChange={(e) => example(e.target.value)}
+        <button
+          type="button"
+          className="quiet"
+          aria-label="Undo"
+          title="Undo"
+          onClick={undo}
+          disabled={!canUndo}
         >
-          <option value="" disabled>
-            Examples
-          </option>
-          {SCENES.map((scene) => (
-            <option key={scene.name}>{scene.name}</option>
-          ))}
-          <option value="empty">Empty site</option>
-        </select>
-        <button type="button" onClick={() => picker.current?.click()}>
-          Open
+          <Icon name="undo" />
         </button>
-        <input
-          ref={picker}
-          type="file"
-          accept=".json,application/json"
-          hidden
-          aria-label="Open a plan"
-          onChange={(event) => void open(event)}
-        />
-        <button type="button" onClick={save}>
-          Save
+        <button
+          type="button"
+          className="quiet wide-only"
+          aria-label="Redo"
+          title="Redo"
+          onClick={redo}
+          disabled={!canRedo}
+        >
+          <Icon name="redo" />
         </button>
-        <button type="button" onClick={() => void copyLink()}>
-          Copy link
-        </button>
-        <button type="button" className="primary" onClick={onPrint}>
-          Print report
-        </button>
+        <div className="wide-only">
+          <OpenPlan>Open</OpenPlan>
+          <button type="button" onClick={() => saveFile(project)}>
+            Save
+          </button>
+          <button type="button" onClick={() => void copyLink(project)}>
+            Copy link
+          </button>
+          <button type="button" className="primary" onClick={onPrint}>
+            Print report
+          </button>
+        </div>
       </div>
     </header>
   );

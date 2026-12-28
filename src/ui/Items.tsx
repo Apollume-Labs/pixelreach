@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 
+import type { CameraMeasurement } from '../core/measure';
 import { LIMITS } from '../core/schema';
 import type { Block, Camera, Point, Zone } from '../core/types';
 import { TARGET_NAMES } from '../core/targets';
 import { type ItemKind, type Selection, usePlanner } from '../state/store';
 import { Field } from './Field';
+import { shutter } from './wording';
 
 const RESOLUTIONS = [
   { label: '3840 × 2160', pixelsWide: 3840, pixelsHigh: 2160 },
@@ -68,7 +70,8 @@ function Position({ target, at }: { target: NonNullable<Selection>; at: Point })
   );
 }
 
-function CameraFields({ camera }: { camera: Camera }) {
+function CameraFields({ camera, found }: { camera: Camera; found: CameraMeasurement | null }) {
+  const target = usePlanner((s) => TARGET_NAMES[s.project.target.kind].one);
   const updateItem = usePlanner((s) => s.updateItem);
   const endMerge = usePlanner((s) => s.endMerge);
 
@@ -100,7 +103,7 @@ function CameraFields({ camera }: { camera: Camera }) {
           onDone={endMerge}
         />
         <Field
-          label="Lens, field of view"
+          label="Field of view"
           unit="°"
           value={camera.fov}
           limits={LIMITS.fov}
@@ -156,6 +159,11 @@ function CameraFields({ camera }: { camera: Camera }) {
           </select>
         </label>
       </div>
+      {found && found.verdict !== 'outside' && Number.isFinite(found.sharpExposure) && (
+        <p className="muted">
+          The {target} stays sharp with a shutter of {shutter(found.sharpExposure)} or faster.
+        </p>
+      )}
     </>
   );
 }
@@ -223,7 +231,7 @@ function ZoneFields({ zone }: { zone: Zone }) {
 }
 
 /** Everything on the site, and the settings of what is selected. */
-export function Items() {
+export function Items({ found }: { found: CameraMeasurement | null }) {
   const project = usePlanner((s) => s.project);
   const selection = usePlanner((s) => s.selection);
   const select = usePlanner((s) => s.select);
@@ -247,40 +255,33 @@ export function Items() {
 
   const list = (kind: ItemKind, title: string, items: { id: string; name: string }[]) =>
     items.length > 0 && (
-      <div className="item-list">
-        <h3>{title}</h3>
-        <div>
-          {items.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              aria-pressed={entry.id === id}
-              onClick={() => select({ kind, id: entry.id })}
-            >
-              {entry.name}
-            </button>
-          ))}
-        </div>
+      <div role="group" aria-label={title}>
+        {items.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            aria-pressed={entry.id === id}
+            onClick={() => select({ kind, id: entry.id })}
+          >
+            {entry.name}
+          </button>
+        ))}
       </div>
     );
 
   return (
-    <section className="items">
-      <h2>On this site</h2>
-      {list('camera', 'Cameras', project.cameras)}
-      {list('block', 'Blocks', project.blocks)}
-      {list('zone', 'Areas that count', project.zones)}
-      <div className="item-list">
-        <h3>Sample</h3>
-        <div>
-          <button
-            type="button"
-            aria-pressed={selection?.kind === 'probe'}
-            onClick={() => select({ kind: 'probe' })}
-          >
-            Sample {TARGET_NAMES[project.target.kind].one}
-          </button>
-        </div>
+    <div className="items">
+      <div className="chips">
+        {list('camera', 'Cameras', project.cameras)}
+        {list('block', 'Blocks', project.blocks)}
+        {list('zone', 'Areas that count', project.zones)}
+        <button
+          type="button"
+          aria-pressed={selection?.kind === 'probe'}
+          onClick={() => select({ kind: 'probe' })}
+        >
+          Sample {TARGET_NAMES[project.target.kind].one}
+        </button>
       </div>
       {selection?.kind === 'probe' && (
         <div className="editor">
@@ -292,7 +293,7 @@ export function Items() {
       {item && selection && (
         <div className="editor" ref={editor}>
           <Name kind={selection.kind} item={item} />
-          {camera && <CameraFields key={camera.id} camera={camera} />}
+          {camera && <CameraFields key={camera.id} camera={camera} found={found} />}
           {block && <BlockFields key={block.id} block={block} />}
           {zone && <ZoneFields key={zone.id} zone={zone} />}
           <button type="button" className="remove" onClick={() => remove(selection.kind, item.id)}>
@@ -300,6 +301,6 @@ export function Items() {
           </button>
         </div>
       )}
-    </section>
+    </div>
   );
 }

@@ -20,8 +20,15 @@ export interface PlannerResults {
   failed: boolean;
 }
 
-/** Runs the heavy calculations away from the page, so that dragging stays smooth. */
-export function usePlannerResults(project: Project, cameraId: string | null): PlannerResults {
+/**
+ * Runs the heavy calculations away from the page, so that dragging stays smooth. Suggestions are
+ * for `base`, which is not the project on the screen while one of them is being tried.
+ */
+export function usePlannerResults(
+  project: Project,
+  base: Project,
+  cameraId: string | null,
+): PlannerResults {
   const [coverage, setCoverage] = useState<PlannerResults['coverage']>(null);
   const [answer, setAnswer] = useState<{ project: Project; list: Suggestion[] } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -61,10 +68,10 @@ export function usePlannerResults(project: Project, cameraId: string | null): Pl
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      queues.current?.suggest.push({ kind: 'suggest', project, cameraId });
+      queues.current?.suggest.push({ kind: 'suggest', project: base, cameraId });
     }, SUGGEST_DELAY);
     return () => clearTimeout(timer);
-  }, [project, cameraId]);
+  }, [base, cameraId]);
 
-  return { coverage, suggestions: answer?.project === project ? answer.list : null, failed };
+  return { coverage, suggestions: answer?.project === base ? answer.list : null, failed };
 }

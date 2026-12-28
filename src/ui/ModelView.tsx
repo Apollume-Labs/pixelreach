@@ -6,8 +6,8 @@ import { TARGET_NAMES } from '../core/targets';
 import { usePlanner } from '../state/store';
 import { closeUp } from '../view/closeUp';
 import { FrameCamera } from '../view/FrameCamera';
-import type { SiteScene } from '../view/SiteScene';
-import { percent, shutter, trim, verdictLine } from './wording';
+import { Icon } from './Icon';
+import { factsLine, trim, verdictLine } from './wording';
 
 function show(canvas: HTMLCanvasElement | null, picture: ImageData): void {
   if (!canvas) return;
@@ -16,15 +16,42 @@ function show(canvas: HTMLCanvasElement | null, picture: ImageData): void {
   canvas.getContext('2d')!.putImageData(picture, 0, 0);
 }
 
+/** How large the sample is at the model, against what it needs and what the camera records. */
+function SizeBar({ found, needed }: { found: CameraMeasurement; needed: number }) {
+  const { cameraPixels, modelPixels, verdict } = found;
+  const end = Math.max(cameraPixels, needed);
+  const at = (pixels: number) => (pixels / end) * 100;
+  const mark = at(needed);
+  return (
+    <div className="size-bar" aria-hidden="true">
+      <div className="track">
+        <span
+          className={verdict === 'good' ? 'enough' : 'too-small'}
+          style={{ width: `${at(modelPixels)}%` }}
+        />
+      </div>
+      <span className="needed" style={{ left: `${mark}%` }} />
+      <span
+        className="needed-label"
+        style={mark > 65 ? { right: `${100 - mark}%` } : { left: `${mark}%` }}
+      >
+        {trim(needed)} px needed
+      </span>
+      {/* The two labels would lie on each other when the numbers are close. */}
+      {mark < 35 && <span className="recorded-label">{Math.round(cameraPixels)} px recorded</span>}
+    </div>
+  );
+}
+
 interface Props {
-  scene: SiteScene | null;
   found: CameraMeasurement | null;
 }
 
 /** The same piece of the frame twice: as recorded, and as the model gets it. */
-export function ModelView({ scene, found }: Props) {
+export function ModelView({ found }: Props) {
   const project = usePlanner((s) => s.project);
   const camera = found?.camera ?? null;
+  const turned = found?.turned ?? false;
   const [split, setSplit] = useState(50);
   const [whole, setWhole] = useState(false);
   const frameCamera = useRef<FrameCamera | null>(null);
@@ -56,22 +83,25 @@ export function ModelView({ scene, found }: Props) {
   );
 
   useEffect(() => {
-    if (!scene || !camera || !frame) return;
-    // After the 3D view has taken over the same change.
+    if (!camera || !frame) return;
     const id = requestAnimationFrame(() => {
-      frameCamera.current ??= new FrameCamera();
-      const picture = frameCamera.current.draw(scene.scene, camera, frame.region, frame.scale);
+      try {
+        frameCamera.current ??= new FrameCamera();
+      } catch {
+        return; // Without 3D the numbers still work. The site view says what is wrong.
+      }
+      frameCamera.current.setProject(project, turned);
+      const picture = frameCamera.current.draw(camera, frame.region, frame.scale);
       show(recorded.current, picture.camera);
       show(received.current, picture.model);
     });
     return () => cancelAnimationFrame(id);
-  }, [scene, camera, frame, project]);
+  }, [camera, frame, project, turned]);
 
   const { one } = TARGET_NAMES[project.target.kind];
   const around =
     camera && project.blocks.find((b) => camera.height < b.height && covers(toSolid(b), camera));
   const inFrame = found && !around && found.verdict !== 'outside';
-  const kept = found ? found.modelPixels / found.cameraPixels : 1;
   const asPercent = (value: number, total: number) => `${(value / total) * 100}%`;
 
   return (
@@ -102,24 +132,32 @@ export function ModelView({ scene, found }: Props) {
                 }}
               />
             )}
-            <div className="split" style={{ left: `${split}%` }} />
+            <input
+              className="split"
+              type="range"
+              min={0}
+              max={100}
+              value={split}
+              aria-label="Compare the camera picture with the model picture"
+              onChange={(event) => setSplit(Number(event.target.value))}
+            />
+            <div className="split-line" style={{ left: `${split}%` }} aria-hidden="true">
+              <span>
+                <Icon name="slide" />
+              </span>
+            </div>
             <span className="tag tag-camera">
-              {camera.name}, {camera.pixelsWide} px
+              {inFrame ? `Camera records ${Math.round(found.cameraPixels)} px` : camera.name}
             </span>
-            <span className="tag tag-model">Model, {project.model.input} px</span>
-          </div>
-          <div className="compare">
-            <label>
-              <span>Compare</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={split}
-                onChange={(event) => setSplit(Number(event.target.value))}
-              />
-            </label>
-            <button type="button" aria-pressed={whole} onClick={() => setWhole(!whole)}>
+            <span className="tag tag-model">
+              {inFrame ? `Model gets ${Math.floor(found.modelPixels)} px` : 'Model'}
+            </span>
+            <button
+              type="button"
+              className="whole"
+              aria-pressed={whole}
+              onClick={() => setWhole(!whole)}
+            >
               Whole frame
             </button>
           </div>
@@ -132,38 +170,8 @@ export function ModelView({ scene, found }: Props) {
       </h2>
       {inFrame && (
         <>
-          <p className="muted">
-            {camera!.name} records {Math.round(found.cameraPixels)} px.{' '}
-            {found.verdict === 'hidden'
-              ? 'A block or the edge of the frame hides the rest.'
-              : kept < 0.995
-                ? `${kept < 0.5 ? 'Most' : 'Some'} detail is lost when the frame is shrunk for the model.`
-                : 'Nothing is lost on the way to the model.'}
-          </p>
-          <dl className="facts">
-            <div>
-              <dt>Distance</dt>
-              <dd>{trim(found.distance)} m</dd>
-            </div>
-            <div>
-              <dt>In view</dt>
-              <dd>{percent(found.share)}</dd>
-            </div>
-            <div>
-              <dt>Looks down</dt>
-              <dd>{Math.round(found.lookDown)}°</dd>
-            </div>
-            <div>
-              <dt>Motion blur</dt>
-              <dd>{trim(found.blurPixels)} px</dd>
-            </div>
-            {Number.isFinite(found.sharpExposure) && (
-              <div>
-                <dt>Sharp up to</dt>
-                <dd>{shutter(found.sharpExposure)}</dd>
-              </div>
-            )}
-          </dl>
+          <SizeBar found={found} needed={project.rules.minPixels} />
+          <p className="facts">{factsLine(found)}</p>
         </>
       )}
     </section>
