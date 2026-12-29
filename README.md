@@ -1,4 +1,4 @@
-# Pixelreach
+# Pixelreach: camera placement planner for computer vision
 
 **See what your AI model will get from a camera, before you buy or mount anything.**
 
